@@ -74,6 +74,45 @@ def audio_tracks(data, moov):
         if data[p+8:p+12] == b'soun':
             yield tr, data[p+24:hdlr.end].rstrip(b'\0').decode('utf-8','replace')
 
+def language_offset(data, tr):
+    mdia = find(children(data, tr), b'mdia')
+    parts = children(data, mdia)
+    check(not any(b.tag == b'elng' for b in parts),
+          '拡張言語タグ elng のある音声の言語編集には対応していません。')
+    mdhd = find(parts, b'mdhd')
+    check(mdhd.body < mdhd.end and data[mdhd.body] in (0, 1))
+    offset = mdhd.body + (32 if data[mdhd.body] else 20)
+    check(offset + 4 <= mdhd.end)
+    return offset
+
+def language_code(value):
+    value = value.strip().lower()
+    if not (len(value) == 3 and value.isascii() and value.isalpha()):
+        raise argparse.ArgumentTypeError('言語は jpn、eng、und などの英字3文字で指定してください。')
+    return value
+
+def edit_languages(data, tracks, args):
+    codes = getattr(args, 'set_language', None)
+    if getattr(args, 'language', None):
+        check(1 <= args.track <= len(tracks), '指定された音声番号がありません。')
+        codes = [''] * len(tracks)
+        codes[args.track-1] = args.language
+    if not codes:
+        return data, set()
+    check(len(codes) == len(tracks), '言語の指定数と音声数が異なります。')
+    result = bytearray(data)
+    changed = set()
+    for number, ((track, _), code) in enumerate(zip(tracks, codes), 1):
+        if not code:
+            continue
+        pos = language_offset(data, track)
+        value = sum((ord(c)-96) << shift for c, shift in zip(code, (10, 5, 0)))
+        if struct.unpack_from('>H', data, pos)[0] != value:
+            struct.pack_into('>H', result, pos, value)
+            changed.add(track)
+            print(f'音声 {number}   language → {code}')
+    return bytes(result), changed
+
 def labels(data, tr):
     udta = find(children(data, tr), b'udta', True)
     out = {}
@@ -138,7 +177,7 @@ def show_fields(path, data, tracks, names_only=False):
             a=streams[i]
             lang=a.get('tags',{}).get('language','und')
             desc = f"　{a.get('codec_name','').upper()}　{a.get('channels','?')}ch"
-            if lang!='und': desc += '　'+lang
+            desc += '　'+lang
         if names_only:
             clean = ' '.join(name.splitlines()).replace('\0', '').strip()
             print(f"音声 {i+1}　{clean or '（未設定）'}{desc}")
@@ -429,10 +468,11 @@ def process_once(path, args, original):
                 args.reference=signature
             elif signature!=args.reference:
                 return '音声構成が異なるため除外'
-        changes = plan_titles(data, tracks, args)
+        data, language_changes = edit_languages(data, tracks, args)
+        changes = [] if getattr(args, 'language', None) and args.title is None else plan_titles(data, tracks, args)
         if args.list:
             return '確認済み'
-        if not changes:
+        if not changes and not language_changes:
             print('変更対象がないため、ファイルは作成しませんでした。')
             return '変更なし'
         if args.preview:
@@ -440,9 +480,9 @@ def process_once(path, args, original):
         dest = output_path(path, args.set_title)
         if os.path.lexists(dest):
             return '出力済み'
-        updated = apply_titles(data, moov, changes)
+        updated = apply_titles(data, moov, changes) if changes else data
         result = update_offsets(updated, old, media)
-        print(f'音声 {len(changes)} 件を更新し、別ファイルにコピーします。', flush=True)
+        print(f'音声 {len(language_changes.union(t for t, _ in changes))} 件を更新し、別ファイルにコピーします。', flush=True)
         temp = dest.with_name(f'.infuse-{uuid.uuid4().hex}.part')
         created = False
         try:
@@ -540,7 +580,13 @@ if __name__ == '__main__':
     mode.add_argument('--fields',action='store_true',help=argparse.SUPPRESS)
     mode.add_argument('--set-title',action='append',help=argparse.SUPPRESS)
     parser.add_argument('--preview',action='store_true',help=argparse.SUPPRESS)
+    parser.add_argument('--language', type=language_code, help='音声の言語（例 jpn、eng、und）')
+    parser.add_argument('--set-language', action='append', type=lambda v: language_code(v) if v else '', help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.language and (args.list or args.auto or args.names or args.fields or args.set_title):
+        parser.error('--language は単独または --title と使用してください。')
+    if args.set_language and not args.set_title:
+        parser.error('--set-language requires --set-title')
     args.reference=None
     if args.names:
         args.fields = True
@@ -553,8 +599,8 @@ if __name__ == '__main__':
         except (OSError, ValueError, struct.error) as exc:
             sys.exit(str(exc))
         sys.exit(0)
-    if args.track is not None and args.title is None:
-        parser.error('--track には --title を指定してください。全音声の自動処理には --track は不要です。')
+    if args.track is not None and args.title is None and not args.language:
+        parser.error('--track には --title または --language を指定してください。全音声の自動処理には --track は不要です。')
     if args.track is None:
         args.track = 1
     try:
