@@ -9,6 +9,10 @@
 """
 import argparse, json, subprocess
 import os
+import errno
+import time
+import uuid
+import ctypes
 import struct
 import sys
 from contextlib import redirect_stdout
@@ -204,10 +208,45 @@ def copy_bytes(src, dst, count):
         dst.write(buf)
         count -= len(buf)
 
+def publish(temp, dest):
+    # Never replace an output created by another process during the copy.
+    if sys.platform == 'darwin':
+        rename = ctypes.CDLL(None, use_errno=True).renamex_np
+        rename.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+        if rename(os.fsencode(temp), os.fsencode(dest), 4):  # RENAME_EXCL
+            code = ctypes.get_errno()
+            raise OSError(code, os.strerror(code), str(dest))
+    else:
+        os.link(temp, dest)
+        temp.unlink()
+
+TRANSIENT = {errno.EBADF, errno.EIO, errno.ETIMEDOUT, errno.ENOTCONN,
+             errno.ECONNRESET, errno.EPIPE, errno.ENETDOWN, errno.EHOSTUNREACH,
+             getattr(errno, 'ESTALE', -1), getattr(errno, 'ENODATA', -1)}
+
+def identity(info):
+    return (info.st_ino, info.st_size, info.st_mtime_ns)
+
 def process_file(path, args):
-    check(path.is_file(), '入力ファイルが見つかりません。')
+    original = None
+    for delay in (0, 3, 8):
+        if delay:
+            time.sleep(delay)
+        try:
+            if original is None:
+                original = identity(path.stat())
+            return process_once(path, args, original)
+        except OSError as exc:
+            if exc.errno not in TRANSIENT and not (delay and exc.errno == errno.ENOENT):
+                raise
+            if delay == 8:
+                raise OSError(exc.errno, f'{path.name} を2回再試行しました。接続を確認し、Macにコピーして処理してください。') from exc
+            print(f'ファイル操作が中断されました（{exc.errno}）。再試行します。', flush=True)
+
+def process_once(path, args, original):
     with path.open('rb') as src:
         info = os.fstat(src.fileno())
+        check(identity(info) == original, "元ファイルが変わったため処理を中止しました。")
         total = info.st_size
         top = list(boxes(src, 0, total))
         check(all(b.tag in (b'ftyp', b'free', b'skip', b'wide', b'moov', b'mdat') for b in top),
@@ -254,27 +293,34 @@ def process_file(path, args):
         updated = apply_titles(data, moov, changes)
         result = update_offsets(updated, old, media)
         print(f'音声 {len(changes)} 件を更新し、別ファイルにコピーします。', flush=True)
-        # 排他的に新規作成し、既存ファイルは開かない。中断時は作成途中のコピーだけを除去。
+        temp = dest.with_name(f'.infuse-{uuid.uuid4().hex}.part')
+        created = False
         try:
-            dst = dest.open('xb')
-        except FileExistsError:
-            return '出力済み'
-        try:
-            with dst:
+            with temp.open('xb') as dst:
+                created = True
                 src.seek(0)
                 copy_bytes(src, dst, old.start)
                 dst.write(result)
                 src.seek(old.end)
                 copy_bytes(src, dst, total-old.end)
-                check(dst.tell() == total - length + len(result))
                 dst.flush()
                 os.fsync(dst.fileno())
-                now = os.fstat(src.fileno())
-                check((info.st_size, info.st_mtime_ns) == (now.st_size, now.st_mtime_ns),
+                check(os.fstat(dst.fileno()).st_size == total - length + len(result),
+                      '保存サイズが一致しません。')
+                check(identity(os.fstat(src.fileno())) == original,
                       'コピー中に元ファイルが変更されました。')
-        except BaseException:
-            dest.unlink(missing_ok=True)
-            raise
+            src.close()
+            try:
+                publish(temp, dest)
+            except FileExistsError:
+                return '出力済み'
+            created = False
+        finally:
+            if created:
+                try:
+                    temp.unlink(missing_ok=True)
+                except OSError:
+                    print(f'一時ファイルを削除できませんでした。{temp}', file=sys.stderr)
         print(f'保存しました。\n{dest}')
         return '保存'
 
