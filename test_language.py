@@ -34,11 +34,11 @@ class LanguageTest(unittest.TestCase):
             self.assertEqual(before.read_bytes().split(b'mdat',1)[1],after.read_bytes().split(b'mdat',1)[1])
             second = src.with_name('second.mp4')
             second.write_bytes(src.read_bytes())
-            sp.check_output(cmd + ['--summary','--set-title=本編','--set-language=jpn',
+            sp.check_output(cmd + ['--summary','--set-title=本編','--set-language=fin',
                                    '--set-title=', '--set-language=',src,second])
             for path in [src.with_suffix('.infuse-2.mp4'),second.with_suffix('.infuse.mp4')]:
                 info = tags(path)
-                self.assertEqual(info[0]['language'],'jpn')
+                self.assertEqual(info[0]['language'],'fin')
                 for key in ('name', 'handler_name', 'title'):
                     self.assertEqual(info[0][key], '本編')
                 self.assertEqual(info[1],tags(src)[1])

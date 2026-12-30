@@ -88,7 +88,7 @@ on editMovie(baseCmd, filePath, batchFiles, allowSkip)
         end repeat
         set movieName to "一括適用の基準　" & movieName
     end if
-    set codes to {"", "jpn", "eng", "zho", "kor", "fra", "deu", "ita", "spa", "por", "rus", "tha", "und"}
+    set codes to {"", "jpn", "eng", "zho", "kor", "fra", "deu", "ita", "spa", "por", "rus", "tha", "fin", "und"}
     set languageIndexes to {}
     set edits to {}
     repeat with n from 1 to numTracks
@@ -152,7 +152,7 @@ end labelAt
 
 on editPanel(movieName, rows, edits, languageIndexes, allowSkip, syncOption)
     set numTracks to count of edits
-    set langLabels to {"変更なし", "日本語  ·  jpn", "英語  ·  eng", "中国語  ·  zho", "韓国語  ·  kor", "フランス語  ·  fra", "ドイツ語  ·  deu", "イタリア語  ·  ita", "スペイン語  ·  spa", "ポルトガル語  ·  por", "ロシア語  ·  rus", "タイ語  ·  tha", "未指定  ·  und"}
+    set langLabels to {"変更なし", "日本語  ·  jpn", "英語  ·  eng", "中国語  ·  zho", "韓国語  ·  kor", "フランス語  ·  fra", "ドイツ語  ·  deu", "イタリア語  ·  ita", "スペイン語  ·  spa", "ポルトガル語  ·  por", "ロシア語  ·  rus", "タイ語  ·  tha", "フィンランド語  ·  fin", "未指定  ·  und"}
     set editAlert to current application's NSAlert's alloc()'s init()
     editAlert's setMessageText:"音声トラックの編集"
     editAlert's setInformativeText:(movieName & return & "編集したタイトルは name・handler_name・©nam・titl に反映します。空欄は変更しません。")
