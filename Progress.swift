@@ -95,8 +95,9 @@ func refresh() {
 }
 stage.stringValue = "準備中"
 window.center()
-window.makeKeyAndOrderFront(nil)
 app.activate(ignoringOtherApps:true)
+window.makeKeyAndOrderFront(nil)
+window.orderFrontRegardless()
 refresh()
 let timer = Timer.scheduledTimer(withTimeInterval:0.25,repeats:true) { _ in refresh() }
 app.run()

@@ -7,6 +7,24 @@ on versionedTitle(headingText)
     return headingText & "　v" & versionText
 end versionedTitle
 
+-- Dismiss the applet's own panel before the blocking save starts.
+on askChoice(headingText, bodyText, primaryLabel, otherLabel, cancelLabel)
+    set panel to current application's NSAlert's alloc()'s init()
+    panel's setMessageText:(my versionedTitle(headingText))
+    panel's setInformativeText:bodyText
+    panel's addButtonWithTitle:primaryLabel
+    panel's addButtonWithTitle:otherLabel
+    set cancelControl to panel's addButtonWithTitle:cancelLabel
+    cancelControl's setKeyEquivalent:(character id 27)
+    set panelWindow to panel's |window|()
+    (current application's NSApplication's sharedApplication())'s activateIgnoringOtherApps:true
+    set responseCode to (panel's runModal()) as integer
+    panelWindow's orderOut:(missing value)
+    if responseCode is 1000 then return primaryLabel
+    if responseCode is 1001 then return otherLabel
+    error number -128
+end askChoice
+
 on runWithProgress(shellCmd)
     return do shell script "export INFUSE_PROGRESS_VERSION=" & quoted form of ((current application's NSBundle's mainBundle()'s objectForInfoDictionaryKey:"CFBundleShortVersionString") as text) & "; " & shellCmd
 end runWithProgress
@@ -49,10 +67,10 @@ on processMovies(picks)
             set trackText to "名前を取得できませんでした。" & return & reasonText
         end try
         set promptText to labelText & return & trackText & return & return & "「個別編集」でタイトルや言語を設定するか、「自動コピー」で各動画の name を使用します。" & return & return & "元動画は残し、同じフォルダに別名で保存します。NASの動画はMacで処理してから戻します。"
-        set choice to button returned of (display dialog promptText with title (my versionedTitle("音声トラックの設定方法")) buttons {"キャンセル", "個別編集", "自動コピー"} default button 3 cancel button 1)
+        set choice to my askChoice("音声トラックの設定方法", promptText, "自動コピー", "個別編集", "キャンセル")
         if choice is "個別編集" then
             if (count of picks) > 1 then
-                set editMode to button returned of (display dialog "最初の動画で設定したタイトルや言語を、全動画の同じ音声番号に適用できます。" & return & return & "音声の数や形式、チャンネル数、言語の並びが違う動画は除外します。音声の内容や役割の違いは判別できません。" with title (my versionedTitle("複数ファイルの編集")) buttons {"中止", "1本ずつ編集", "一括適用"} default button 3 cancel button 1)
+                set editMode to my askChoice("複数ファイルの編集", "最初の動画で設定したタイトルや言語を、全動画の同じ音声番号に適用できます。" & return & return & "音声の数や形式、チャンネル数、言語の並びが違う動画は除外します。音声の内容や役割の違いは判別できません。", "一括適用", "1本ずつ編集", "中止")
                 if editMode is "一括適用" then
                     try
                         my editMovie(baseCmd, POSIX path of (item 1 of picks), picks, false)
@@ -137,7 +155,7 @@ on editMovie(baseCmd, filePath, batchFiles, allowSkip)
             set previewText to do shell script cmd & " --preview" & saveArgs
             set recap to recap & return & return & previewText
         end if
-        set reply to button returned of (display dialog recap & return & return & "元の動画と同じフォルダに別名で保存します。" with title (my versionedTitle("タイトルと言語の確認")) buttons {"中止", "戻る", "保存"} default button 3 cancel button 1)
+        set reply to my askChoice("タイトルと言語の確認", recap & return & return & "元の動画と同じフォルダに別名で保存します。", "保存", "戻る", "中止")
         if reply is "保存" then exit repeat
     end repeat
     if batchMode then
@@ -220,6 +238,7 @@ on editPanel(movieName, rows, edits, languageIndexes, allowSkip, syncOption)
     contentView's scrollPoint:{0, fullHeight - visibleHeight}
     (current application's NSApplication's sharedApplication())'s activateIgnoringOtherApps:true
     set answerCode to (editAlert's runModal()) as integer
+    formWindow's orderOut:(missing value)
     if answerCode is 1001 then error number -128
     if answerCode is not 1000 then return false
     set item 1 of syncOption to (syncBox's state()) as integer
