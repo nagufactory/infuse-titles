@@ -7,6 +7,40 @@ on versionedTitle(headingText)
     return headingText & "　v" & versionText
 end versionedTitle
 
+on hasProgressBar(aView)
+    if (aView's isKindOfClass:(current application's NSProgressIndicator)) as boolean then return true
+    repeat with childView in (aView's subviews())
+        if my hasProgressBar(contents of childView) then return true
+    end repeat
+    return false
+end hasProgressBar
+
+on finishProgress()
+    set progress completed steps to 0
+    set progress total steps to 0
+    set progress description to ""
+    set progress additional description to ""
+    -- The applet can keep its progress panel visible until the open handler returns.
+    set theApp to current application's NSApplication's sharedApplication()
+    repeat with w in (theApp's orderedWindows())
+        if my hasProgressBar(w's contentView()) then w's orderOut:(missing value)
+    end repeat
+end finishProgress
+
+on runWithProgress(shellCmd, statusLabel, detailLabel)
+    set progress total steps to -1
+    set progress description to (my versionedTitle(statusLabel))
+    set progress additional description to detailLabel
+    try
+        set outputText to do shell script shellCmd
+    on error msg number errNum
+        my finishProgress()
+        error msg number errNum
+    end try
+    my finishProgress()
+    return outputText
+end runWithProgress
+
 -- Wait locally for acknowledgement without a pending display dialog AppleEvent.
 on showResult(headingText, reportBody)
     set resultAlert to current application's NSAlert's alloc()'s init()
@@ -75,18 +109,14 @@ on processMovies(picks)
     repeat with itemRef in picks
         set cmd to cmd & space & quoted form of (POSIX path of itemRef)
     end repeat
-    set progress total steps to -1
-    set progress description to (my versionedTitle("音声トラック名をコピーしています"))
-    set progress additional description to ((count of picks) as text) & " 件のファイルを順番に処理しています。"
     try
-        set reportText to do shell script cmd
+        set reportText to my runWithProgress(cmd, "音声トラック名をコピーしています", ((count of picks) as text) & " 件のファイルを順番に処理しています。")
         set heading to "処理が完了しました"
     on error messageText number errorCode
         if errorCode is -128 then return
         set reportText to messageText
         set heading to "処理結果をご確認ください"
     end try
-    set progress total steps to 0
     my showResult(heading, reportText)
 end processMovies
 
@@ -141,10 +171,7 @@ on editMovie(baseCmd, filePath, batchFiles, allowSkip)
         if reply is "保存" then exit repeat
     end repeat
     if batchMode then
-        set progress total steps to -1
-        set progress description to (my versionedTitle("各動画の音声タイトルを設定しています"))
-        set resultText to do shell script cmd & saveArgs
-        set progress total steps to 0
+        set resultText to my runWithProgress(cmd & saveArgs, "各動画の音声タイトルを設定しています", "")
         my showResult("一括編集の結果", resultText)
         return
     end if
