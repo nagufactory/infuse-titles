@@ -113,7 +113,7 @@ on editMovie(baseCmd, filePath, batchFiles, allowSkip)
             end considering
             set langCode to item ((item i of languageIndexes) + 1) of codes
             set cmd to cmd & " --set-title=" & quoted form of t & " --set-language=" & quoted form of langCode
-            if t is "" then set t to "（変更なし）"
+            if t is "" then set t to "（未設定なら元の名前を使用）"
             if langCode is "" then set langCode to "変更なし"
             set recap to recap & return & "音声 " & i & "　" & t & "　言語 " & langCode
         end repeat
@@ -155,7 +155,7 @@ on editPanel(movieName, rows, edits, languageIndexes, allowSkip, syncOption)
     set langLabels to {"変更なし", "日本語  ·  jpn", "英語  ·  eng", "中国語  ·  zho", "韓国語  ·  kor", "フランス語  ·  fra", "ドイツ語  ·  deu", "イタリア語  ·  ita", "スペイン語  ·  spa", "ポルトガル語  ·  por", "ロシア語  ·  rus", "タイ語  ·  tha", "フィンランド語  ·  fin", "未指定  ·  und"}
     set editAlert to current application's NSAlert's alloc()'s init()
     editAlert's setMessageText:"音声トラックの編集"
-    editAlert's setInformativeText:(movieName & return & "編集したタイトルは name・handler_name・©nam・titl に反映します。空欄は変更しません。")
+    editAlert's setInformativeText:(movieName & return & "編集したタイトルは name・handler_name・©nam・titl に反映します。空欄の場合、タイトルが未設定なら元の name を使います。")
     editAlert's addButtonWithTitle:"確認へ"
     editAlert's addButtonWithTitle:"キャンセル"
     if allowSkip then editAlert's addButtonWithTitle:"この動画をスキップ"
@@ -187,7 +187,7 @@ on editPanel(movieName, rows, edits, languageIndexes, allowSkip, syncOption)
         my labelAt(contentView, originalName, 4, y + 10, 148, false)
         set titleBox to current application's NSTextField's alloc()'s initWithFrame:{{164, y + 8}, {282, 25}}
         titleBox's setStringValue:(item n of edits)
-        titleBox's setPlaceholderString:"変更なし"
+        titleBox's setPlaceholderString:"未設定なら元の名前を使用"
         titleBox's setAccessibilityLabel:("音声 " & n & " のタイトル")
         titleBox's setUsesSingleLineMode:true
         contentView's addSubview:titleBox

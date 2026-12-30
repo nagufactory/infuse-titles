@@ -14,7 +14,7 @@ p=app/'Info.plist'
 d=plistlib.loads(p.read_bytes())
 for k in list(d):
     if k.startswith('NS') and k.endswith('UsageDescription'): del d[k]
-d.update(CFBundleIdentifier='local.mp4.infusetitles',CFBundleVersion='11',CFBundleShortVersionString='3.8',CFBundleDevelopmentRegion='ja',CFBundleDocumentTypes=[dict(CFBundleTypeExtensions=['mp4','m4v'],CFBundleTypeRole='Viewer',LSHandlerRank='Alternate',LSItemContentTypes=['public.mpeg-4','com.apple.m4v-video'])])
+d.update(CFBundleIdentifier='local.mp4.infusetitles',CFBundleVersion='12',CFBundleShortVersionString='3.9',CFBundleDevelopmentRegion='ja',CFBundleDocumentTypes=[dict(CFBundleTypeExtensions=['mp4','m4v'],CFBundleTypeRole='Viewer',LSHandlerRank='Alternate',LSItemContentTypes=['public.mpeg-4','com.apple.m4v-video'])])
 p.write_bytes(plistlib.dumps(d))
 subprocess.run(['codesign', '--force', '--sign', '-', bundle], check=True)
 subprocess.run(['codesign', '--verify', '--deep', '--strict', bundle], check=True)

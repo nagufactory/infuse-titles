@@ -158,11 +158,11 @@ def titled_track(data, target, title, sync_names):
         parts.append(new_udta)
     return pack(b'trak', b''.join(parts))
 
-def apply_titles(data, moov, changes, sync_names):
+def apply_titles(data, moov, changes):
     # 元の moov の位置を基準に全トラックをまとめて組み直す。
     parts = []
     cursor = moov.body
-    for track, title in changes:
+    for track, title, sync_names in changes:
         check(cursor <= track.start)
         parts.append(data[cursor:track.start])
         parts.append(titled_track(data, track, title, sync_names))
@@ -215,15 +215,23 @@ def plan_titles(data, tracks, args):
         if args.list:
             print(f"音声 {number}   name={name!r}   handler_name={handler!r}   ©nam={current!r}   titl={items.get(b'titl', '')!r}")
             continue
+        sync_names = args.title is not None or bool(args.set_title)
         if args.set_title:
-            title=args.set_title[number-1]
-            if not title.strip() or title == current == name == handler == items.get(b'titl'):
-                continue
+            title = args.set_title[number-1]
         elif args.title is not None:
             if number != args.track:
                 continue
             title = args.title
         else:
+            title = ''
+        if sync_names and title.strip():
+            if args.set_title and title == current == name == handler == items.get(b'titl'):
+                continue
+        else:
+            # Blank edits fill only missing titles, using this file's own name.
+            if sync_names and current.strip():
+                continue
+            sync_names = False
             if not name.strip():
                 print(f'音声 {number}   name が空のため変更なし（©nam={current!r}）')
                 continue
@@ -234,7 +242,7 @@ def plan_titles(data, tracks, args):
                   f'音声 {number} の name を正しく読み取れません。')
             title = name
         print(f'音声 {number}   ©nam  {current!r} → {title!r}')
-        changes.append((tr, title))
+        changes.append((tr, title, sync_names))
     return changes
 
 def update_offsets(data, old, media):
@@ -496,10 +504,9 @@ def process_once(path, args, original):
         dest = output_path(path, args.set_title)
         if os.path.lexists(dest):
             return '出力済み'
-        sync_names = args.title is not None or bool(args.set_title)
-        updated = apply_titles(data, moov, changes, sync_names) if changes else data
+        updated = apply_titles(data, moov, changes) if changes else data
         result = update_offsets(updated, old, media)
-        print(f'音声 {len(language_changes.union(t for t, _ in changes))} 件を更新し、別ファイルにコピーします。', flush=True)
+        print(f'音声 {len(language_changes.union(t for t, _, _ in changes))} 件を更新し、別ファイルにコピーします。', flush=True)
         temp = dest.with_name(f'.infuse-{uuid.uuid4().hex}.part')
         created = False
         try:
