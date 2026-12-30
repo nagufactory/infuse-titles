@@ -17,6 +17,7 @@ on askChoice(headingText, bodyText, primaryLabel, otherLabel, cancelLabel)
     set cancelControl to panel's addButtonWithTitle:cancelLabel
     cancelControl's setKeyEquivalent:(character id 27)
     set panelWindow to panel's |window|()
+    panelWindow's setAnimationBehavior:(current application's NSWindowAnimationBehaviorNone)
     (current application's NSApplication's sharedApplication())'s activateIgnoringOtherApps:true
     set responseCode to (panel's runModal()) as integer
     panelWindow's orderOut:(missing value)
@@ -26,7 +27,19 @@ on askChoice(headingText, bodyText, primaryLabel, otherLabel, cancelLabel)
 end askChoice
 
 on runWithProgress(shellCmd)
-    return do shell script "export INFUSE_PROGRESS_VERSION=" & quoted form of ((current application's NSBundle's mainBundle()'s objectForInfoDictionaryKey:"CFBundleShortVersionString") as text) & "; " & shellCmd
+    -- The progress UI runs in another process. Finish dismissing this app's
+    -- modal windows before the synchronous shell command blocks its event loop.
+    set hostApp to current application's NSApplication's sharedApplication()
+    hostApp's hide:(missing value)
+    try
+        (current application's NSRunLoop's mainRunLoop())'s runUntilDate:(current application's NSDate's dateWithTimeIntervalSinceNow:0.15)
+        set savedReport to do shell script "export INFUSE_PROGRESS_VERSION=" & quoted form of ((current application's NSBundle's mainBundle()'s objectForInfoDictionaryKey:"CFBundleShortVersionString") as text) & "; " & shellCmd
+    on error errText number errNum
+        hostApp's unhideWithoutActivation()
+        error errText number errNum
+    end try
+    hostApp's unhideWithoutActivation()
+    return savedReport
 end runWithProgress
 
 -- Wait locally for acknowledgement without a pending display dialog AppleEvent.
@@ -234,6 +247,7 @@ on editPanel(movieName, rows, edits, languageIndexes, allowSkip, syncOption)
     panelView's addSubview:scrollBox
     editAlert's setAccessoryView:panelView
     set formWindow to editAlert's |window|()
+    formWindow's setAnimationBehavior:(current application's NSWindowAnimationBehaviorNone)
     formWindow's setInitialFirstResponder:(item 1 of fields)
     contentView's scrollPoint:{0, fullHeight - visibleHeight}
     (current application's NSApplication's sharedApplication())'s activateIgnoringOtherApps:true
