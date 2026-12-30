@@ -183,7 +183,7 @@ def show_fields(path, data, tracks, names_only=False):
             print(f"音声 {i+1}　{clean or '（未設定）'}{desc}")
             continue
         line = f"音声 {i+1} / {len(tracks)}{desc}　元の名前　{name or 'なし'}"
-        for val in (line, '='+(current or name)):
+        for val in (line, '='+current):
             print(val.replace('\n',' ').replace('\r',' ').replace('\0',''))
 
 def plan_titles(data, tracks, args):
