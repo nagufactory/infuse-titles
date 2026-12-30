@@ -126,7 +126,7 @@ def audio_info(path):
         pass
     return streams
 
-def show_fields(path, data, tracks):
+def show_fields(path, data, tracks, names_only=False):
     streams = audio_info(path)
     print(path.name.replace('\n',' ').replace('\r',' '))
     for i,(tr,handler) in enumerate(tracks):
@@ -139,6 +139,10 @@ def show_fields(path, data, tracks):
             lang=a.get('tags',{}).get('language','und')
             desc = f"　{a.get('codec_name','').upper()}　{a.get('channels','?')}ch"
             if lang!='und': desc += '　'+lang
+        if names_only:
+            clean = ' '.join(name.splitlines()).replace('\0', '').strip()
+            print(f"音声 {i+1}　{clean or '（未設定）'}{desc}")
+            continue
         line = f"音声 {i+1} / {len(tracks)}{desc}　元の名前　{name or 'なし'}"
         for val in (line, '='+(current or name)):
             print(val.replace('\n',' ').replace('\r',' ').replace('\0',''))
@@ -413,7 +417,7 @@ def process_once(path, args, original):
         tracks = list(audio_tracks(data, moov))
         check(tracks, '音声トラックが見つかりません。')
         if args.fields:
-            show_fields(path,data,tracks)
+            show_fields(path, data, tracks, getattr(args, "names", False))
             return '確認済み'
         if args.set_title and args.summary:
             if len(args.set_title)!=len(tracks):
@@ -532,11 +536,14 @@ if __name__ == '__main__':
     mode.add_argument('--auto', action='store_true', help='全音声の name から ©nam を自動設定（既定）')
     mode.add_argument('--title', help='新しい音声タイトル')
     mode.add_argument('--list', action='store_true', help='音声の名前を確認するだけで終了')
+    mode.add_argument('--names', action='store_true', help='音声の name だけをタイトルと区別して表示')
     mode.add_argument('--fields',action='store_true',help=argparse.SUPPRESS)
     mode.add_argument('--set-title',action='append',help=argparse.SUPPRESS)
     parser.add_argument('--preview',action='store_true',help=argparse.SUPPRESS)
     args = parser.parse_args()
     args.reference=None
+    if args.names:
+        args.fields = True
     if args.fields or (args.set_title and not args.summary):
         if len(args.files)!=1:
             parser.error('編集するファイルを1件指定してください。')

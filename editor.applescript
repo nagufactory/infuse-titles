@@ -16,7 +16,17 @@ on processMovies(picks)
     set toolPath to POSIX path of (path to resource "infuse_title.py")
     set baseCmd to "export PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin; python3 -I " & quoted form of toolPath
     try
-        set choice to button returned of (display dialog "音声タイトルの設定方法を選んでください。" & return & return & "「個別編集」では各トラックのタイトルを入力できます。「自動コピー」では全トラックに元の名前を使います。" & return & return & "元の動画は残します。NASの動画はMacで処理し、元のフォルダに別名で戻して照合します。" with title "Infuse Titles" buttons {"キャンセル", "個別編集", "自動コピー"} default button 3 cancel button 1)
+        set firstPath to POSIX path of (item 1 of picks)
+        set labelText to "音声トラックの name"
+        if (count of picks) > 1 then set labelText to labelText & "（" & (count of picks) & "本中、先頭の動画）"
+        try
+            set trackText to do shell script baseCmd & " --names -- " & quoted form of firstPath
+        on error reasonText number errorCode
+            if errorCode is -128 then return
+            set trackText to "名前を取得できませんでした。" & return & reasonText
+        end try
+        set promptText to labelText & return & trackText & return & return & "「個別編集」でタイトルを入力するか、「自動コピー」で各動画の name を使用します。" & return & return & "元動画は残し、同じフォルダに別名で保存します。NASの動画はMacで処理してから戻します。"
+        set choice to button returned of (display dialog promptText with title "音声タイトルの設定方法" buttons {"キャンセル", "個別編集", "自動コピー"} default button 3 cancel button 1)
         if choice is "個別編集" then
             if (count of picks) > 1 then
                 set editMode to button returned of (display dialog "最初の動画で入力したタイトルを、全動画の同じ音声番号に適用できます。" & return & return & "音声の数や形式、チャンネル数、言語の並びが違う動画は除外します。音声の内容や役割の違いは判別できません。" with title "複数ファイルの編集" buttons {"中止", "1本ずつ編集", "一括適用"} default button 3 cancel button 1)
