@@ -10,6 +10,10 @@
 import argparse, json, subprocess
 import os
 import errno
+import tempfile
+import shutil
+import hashlib
+from copy import copy
 import time
 import uuid
 import ctypes
@@ -227,14 +231,161 @@ TRANSIENT = {errno.EBADF, errno.EIO, errno.ETIMEDOUT, errno.ENOTCONN,
 def identity(info):
     return (info.st_ino, info.st_size, info.st_mtime_ns)
 
+def file_identity(path):
+    # SMB directory entries may still report an old size or timestamp.
+    with path.open('rb') as f:
+        return identity(os.fstat(f.fileno()))
+
+def network_mount(path):
+    if sys.platform != 'darwin':
+        return None
+    real = path.resolve()
+    mounts = subprocess.check_output(['/sbin/mount'], text=True)
+    found = []
+    for line in mounts.splitlines():
+        source, sep, rest = line.partition(' on ')
+        root, _, options = rest.rpartition(' (')
+        if sep and root and Path(root) in real.parents:
+            found.append((len(root), root, source, options.split(',')[0]))
+    if found:
+        _, root, source, kind = max(found)
+        if kind in ('smbfs', 'afpfs', 'nfs', 'webdav'):
+            return root, source
+    return None
+
+def retry_transfer(operation):
+    for delay in (0, 3, 8):
+        if delay:
+            time.sleep(delay)
+        try:
+            return operation()
+        except OSError as exc:
+            if delay == 8 or exc.errno not in TRANSIENT | {errno.ENOENT}:
+                raise
+            print(f'転送を再試行します（{exc.errno}）。', flush=True)
+
+def transfer(source, target):
+    h = hashlib.sha256()
+    with source.open('rb') as src, target.open('xb') as dst:
+        while True:
+            block = src.read(1024 * 1024)
+            if not block:
+                break
+            dst.write(block)
+            h.update(block)
+        dst.flush()
+        os.fsync(dst.fileno())
+        check(os.fstat(dst.fileno()).st_size == os.fstat(src.fileno()).st_size,
+              '転送サイズが一致しません。')
+    return h.digest()
+
+def checksum(path):
+    h = hashlib.sha256()
+    with path.open('rb') as f:
+        for block in iter(lambda: f.read(1024 * 1024), b''):
+            h.update(block)
+    return h.digest()
+
+def output_path(path, numbered):
+    dest = path.with_name(path.stem + '.infuse' + path.suffix)
+    index = 1
+    while numbered and os.path.lexists(dest):
+        index += 1
+        dest = path.with_name(f'{path.stem}.infuse-{index}{path.suffix}')
+    return dest
+
+def stage_network(path, args, mount):
+    # Skip unchanged inputs without downloading the entire movie.
+    probe = copy(args)
+    probe.preview = True
+    status = process_direct(path, probe)
+    args.reference = getattr(probe, "reference", None)
+    if status != '保存予定':
+        return status
+    dest = output_path(path, args.set_title)
+    if os.path.lexists(dest):
+        return '出力済み'
+    original = retry_transfer(lambda: file_identity(path))
+    base = Path('/private/tmp') if sys.platform == 'darwin' else Path(tempfile.gettempdir())
+    needed = original[1] * 2 + 512 * 1024**2
+    check(shutil.disk_usage(base).free >= needed,
+          f'Macの作業領域に約 {needed / 1024**3:.1f} GiB の空きが必要です。')
+    work = Path(tempfile.mkdtemp(prefix='InfuseTitles-', dir=base))
+    local = work / path.name
+    finished = output_path(local, False)
+    keep = False
+
+    def verify_original():
+        check(network_mount(path) == mount, '元のNAS共有が接続されていません。')
+        check(file_identity(path) == original, 'NAS上の元動画が変わりました。')
+
+    def download():
+        verify_original()
+        local.unlink(missing_ok=True)
+        transfer(path, local)
+        verify_original()
+        check(local.stat().st_size == original[1], 'ダウンロードが不完全です。')
+
+    def upload():
+        verify_original()
+        # SMB need not support RENAME_EXCL. Create only a new output.
+        owned = None
+        try:
+            with finished.open('rb') as src, dest.open('xb') as dst:
+                owned = os.fstat(dst.fileno()).st_ino
+                expected = hashlib.sha256()
+                for block in iter(lambda: src.read(1024 * 1024), b''):
+                    expected.update(block)
+                    dst.write(block)
+                dst.flush()
+                os.fsync(dst.fileno())
+            if checksum(dest) != expected.digest():
+                raise OSError(errno.EIO, 'NASへの転送内容が一致しません。')
+            verify_original()
+        except BaseException:
+            if owned:
+                try:
+                    if network_mount(path) == mount and dest.lstat().st_ino == owned:
+                        dest.unlink()
+                except OSError:
+                    pass
+            raise
+
+    try:
+        print('NASからMacにコピーしています。', flush=True)
+        retry_transfer(download)
+        status = process_direct(local, args)
+        if status != '保存':
+            return status
+        keep = True
+        try:
+            local.unlink()
+            print('NASに転送して照合しています。', flush=True)
+            retry_transfer(upload)
+        except (OSError, ValueError) as exc:
+            raise ValueError(f'NASへの保存を確認できません。{exc}\nMacの一時保存先（早めに移動してください）\n{finished}') from exc
+        keep = False
+        print(f'NASに保存しました。\n{dest}')
+        return '保存'
+    finally:
+        if not keep:
+            shutil.rmtree(work, ignore_errors=True)
+
 def process_file(path, args):
+    if not (args.fields or args.list or args.preview):
+        mount = network_mount(path)
+        if mount:
+            return stage_network(path, args, mount)
+    return process_direct(path, args)
+
+def process_direct(path, args):
     original = None
     for delay in (0, 3, 8):
         if delay:
             time.sleep(delay)
         try:
             if original is None:
-                original = identity(path.stat())
+                original = file_identity(path)
             return process_once(path, args, original)
         except OSError as exc:
             if exc.errno not in TRANSIENT and not (delay and exc.errno == errno.ENOENT):
@@ -282,12 +433,7 @@ def process_once(path, args, original):
             return '変更なし'
         if args.preview:
             return '保存予定'
-        dest = path.with_name(path.stem + '.infuse' + path.suffix)
-        if args.set_title:
-            index=1
-            while os.path.lexists(dest):
-                index+=1
-                dest=path.with_name(f'{path.stem}.infuse-{index}{path.suffix}')
+        dest = output_path(path, args.set_title)
         if os.path.lexists(dest):
             return '出力済み'
         updated = apply_titles(data, moov, changes)
