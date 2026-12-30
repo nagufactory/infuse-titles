@@ -118,10 +118,12 @@ def labels(data, tr):
     out = {}
     if udta:
         for item in children(data, udta):
-            if item.tag in (TITLE, b'name'):
+            if item.tag in (TITLE, b'name', b'titl'):
                 raw = data[item.body:item.end]
                 if item.tag == TITLE:
                     raw = raw[4:4+int.from_bytes(raw[:2], 'big')]
+                elif item.tag == b'titl':
+                    raw = raw[6:]
                 out[item.tag] = raw.rstrip(b'\0').decode('utf-8','replace')
     return out
 
@@ -133,10 +135,12 @@ def titled_track(data, target, title, sync_names):
     items = children(data, target)
     udta = find(items, b'udta', True)
     mdia = find(items, b'mdia')
-    replace = (TITLE, b'name') if sync_names else (TITLE,)
+    # QuickTime reads the 3GPP title (version/flags, language und, UTF-8, NUL).
+    qt_title = pack(b'titl', struct.pack('>IH', 0, 0x55c4) + raw + b'\0')
+    replace = (TITLE, b'name', b'titl') if sync_names else (TITLE,)
     kept = b''.join(data[b.start:b.end] for b in children(data, udta)
                     if b.tag not in replace) if udta else b''
-    new_udta = pack(b'udta', kept + (pack(b'name', raw) if sync_names else b'') + tag)
+    new_udta = pack(b'udta', kept + (pack(b'name', raw) + qt_title if sync_names else b'') + tag)
     parts = []
     for item in items:
         if item == udta:
@@ -209,11 +213,11 @@ def plan_titles(data, tracks, args):
         name = items.get(b'name', '')
         current = items.get(TITLE, '')
         if args.list:
-            print(f"音声 {number}   name={name!r}   handler_name={handler!r}   ©nam={current!r}")
+            print(f"音声 {number}   name={name!r}   handler_name={handler!r}   ©nam={current!r}   titl={items.get(b'titl', '')!r}")
             continue
         if args.set_title:
             title=args.set_title[number-1]
-            if not title.strip() or title == current == name == handler:
+            if not title.strip() or title == current == name == handler == items.get(b'titl'):
                 continue
         elif args.title is not None:
             if number != args.track:

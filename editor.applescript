@@ -155,7 +155,7 @@ on editPanel(movieName, rows, edits, languageIndexes, allowSkip, syncOption)
     set langLabels to {"変更なし", "日本語  ·  jpn", "英語  ·  eng", "中国語  ·  zho", "韓国語  ·  kor", "フランス語  ·  fra", "ドイツ語  ·  deu", "イタリア語  ·  ita", "スペイン語  ·  spa", "ポルトガル語  ·  por", "ロシア語  ·  rus", "タイ語  ·  tha", "未指定  ·  und"}
     set editAlert to current application's NSAlert's alloc()'s init()
     editAlert's setMessageText:"音声トラックの編集"
-    editAlert's setInformativeText:(movieName & return & "編集したタイトルは name・handler_name・©nam に反映します。空欄は変更しません。")
+    editAlert's setInformativeText:(movieName & return & "編集したタイトルは name・handler_name・©nam・titl に反映します。空欄は変更しません。")
     editAlert's addButtonWithTitle:"確認へ"
     editAlert's addButtonWithTitle:"キャンセル"
     if allowSkip then editAlert's addButtonWithTitle:"この動画をスキップ"
@@ -166,7 +166,7 @@ on editPanel(movieName, rows, edits, languageIndexes, allowSkip, syncOption)
     my labelAt(panelView, "元の名前", 4, visibleHeight + 34, 150, true)
     my labelAt(panelView, "タイトル", 164, visibleHeight + 34, 242, true)
     my labelAt(panelView, "言語", 463, visibleHeight + 34, 170, true)
-    set syncBox to current application's NSButton's checkboxWithTitle:"入力済みのタイトルも3項目に反映する（空欄を除く）" target:(missing value) action:(missing value)
+    set syncBox to current application's NSButton's checkboxWithTitle:"入力済みのタイトルも4項目に反映する（空欄を除く）" target:(missing value) action:(missing value)
     syncBox's setFrame:{{4, 2}, {650, 24}}
     syncBox's setState:(item 1 of syncOption)
     panelView's addSubview:syncBox
