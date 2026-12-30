@@ -7,6 +7,16 @@ on versionedTitle(headingText)
     return headingText & "　v" & versionText
 end versionedTitle
 
+-- Wait locally for acknowledgement without a pending display dialog AppleEvent.
+on showResult(headingText, reportBody)
+    set resultAlert to current application's NSAlert's alloc()'s init()
+    resultAlert's setMessageText:(my versionedTitle(headingText))
+    resultAlert's setInformativeText:(reportBody as text)
+    resultAlert's addButtonWithTitle:"OK"
+    (current application's NSApplication's sharedApplication())'s activateIgnoringOtherApps:true
+    resultAlert's runModal()
+end showResult
+
 on run
     try
         set picks to choose file with prompt ((my versionedTitle("Infuse Titles")) & "　音声タイトルを設定する MP4 または M4V を選択してください。") of type {"mp4", "m4v"} with multiple selections allowed
@@ -43,7 +53,7 @@ on processMovies(picks)
                     try
                         my editMovie(baseCmd, POSIX path of (item 1 of picks), picks, false)
                     on error msg number errNum
-                        if errNum is not -128 then display dialog msg with title (my versionedTitle("処理結果をご確認ください")) buttons {"OK"} default button 1
+                        if errNum is not -128 then my showResult("処理結果をご確認ください", msg)
                     end try
                     return
                 end if
@@ -53,7 +63,7 @@ on processMovies(picks)
                     my editMovie(baseCmd, POSIX path of itemRef, {}, (count of picks) > 1)
                 on error msg number errNum
                     if errNum is -128 then return
-                    display dialog msg with title (my versionedTitle("編集できませんでした")) buttons {"OK"} default button 1
+                    my showResult("編集できませんでした", msg)
                 end try
             end repeat
             return
@@ -77,7 +87,7 @@ on processMovies(picks)
         set heading to "処理結果をご確認ください"
     end try
     set progress total steps to 0
-    display dialog reportText with title (my versionedTitle(heading)) buttons {"OK"} default button "OK"
+    my showResult(heading, reportText)
 end processMovies
 
 on editMovie(baseCmd, filePath, batchFiles, allowSkip)
@@ -135,11 +145,11 @@ on editMovie(baseCmd, filePath, batchFiles, allowSkip)
         set progress description to (my versionedTitle("各動画の音声タイトルを設定しています"))
         set resultText to do shell script cmd & saveArgs
         set progress total steps to 0
-        display dialog resultText with title (my versionedTitle("一括編集の結果")) buttons {"OK"} default button 1
+        my showResult("一括編集の結果", resultText)
         return
     end if
     set resultText to do shell script cmd & fileArg
-    display dialog (last paragraph of resultText) with title (my versionedTitle("編集結果")) buttons {"OK"} default button 1
+    my showResult("編集結果", (last paragraph of resultText))
 end editMovie
 
 on labelAt(parentView, labelValue, x, y, w, boldFlag)
