@@ -1,9 +1,15 @@
 use framework "AppKit"
 use scripting additions
 
+on versionedTitle(headingText)
+    set appBundle to current application's NSBundle's mainBundle()
+    set versionText to (appBundle's objectForInfoDictionaryKey:"CFBundleShortVersionString") as text
+    return headingText & "　v" & versionText
+end versionedTitle
+
 on run
     try
-        set picks to choose file with prompt "音声タイトルを設定する MP4 または M4V を選択してください。" of type {"mp4", "m4v"} with multiple selections allowed
+        set picks to choose file with prompt ((my versionedTitle("Infuse Titles")) & "　音声タイトルを設定する MP4 または M4V を選択してください。") of type {"mp4", "m4v"} with multiple selections allowed
         my processMovies(picks)
     on error number -128
         return
@@ -29,15 +35,15 @@ on processMovies(picks)
             set trackText to "名前を取得できませんでした。" & return & reasonText
         end try
         set promptText to labelText & return & trackText & return & return & "「個別編集」でタイトルや言語を設定するか、「自動コピー」で各動画の name を使用します。" & return & return & "元動画は残し、同じフォルダに別名で保存します。NASの動画はMacで処理してから戻します。"
-        set choice to button returned of (display dialog promptText with title "音声トラックの設定方法" buttons {"キャンセル", "個別編集", "自動コピー"} default button 3 cancel button 1)
+        set choice to button returned of (display dialog promptText with title (my versionedTitle("音声トラックの設定方法")) buttons {"キャンセル", "個別編集", "自動コピー"} default button 3 cancel button 1)
         if choice is "個別編集" then
             if (count of picks) > 1 then
-                set editMode to button returned of (display dialog "最初の動画で設定したタイトルや言語を、全動画の同じ音声番号に適用できます。" & return & return & "音声の数や形式、チャンネル数、言語の並びが違う動画は除外します。音声の内容や役割の違いは判別できません。" with title "複数ファイルの編集" buttons {"中止", "1本ずつ編集", "一括適用"} default button 3 cancel button 1)
+                set editMode to button returned of (display dialog "最初の動画で設定したタイトルや言語を、全動画の同じ音声番号に適用できます。" & return & return & "音声の数や形式、チャンネル数、言語の並びが違う動画は除外します。音声の内容や役割の違いは判別できません。" with title (my versionedTitle("複数ファイルの編集")) buttons {"中止", "1本ずつ編集", "一括適用"} default button 3 cancel button 1)
                 if editMode is "一括適用" then
                     try
                         my editMovie(baseCmd, POSIX path of (item 1 of picks), picks, false)
                     on error msg number errNum
-                        if errNum is not -128 then display dialog msg with title "処理結果をご確認ください" buttons {"OK"} default button 1
+                        if errNum is not -128 then display dialog msg with title (my versionedTitle("処理結果をご確認ください")) buttons {"OK"} default button 1
                     end try
                     return
                 end if
@@ -47,7 +53,7 @@ on processMovies(picks)
                     my editMovie(baseCmd, POSIX path of itemRef, {}, (count of picks) > 1)
                 on error msg number errNum
                     if errNum is -128 then return
-                    display dialog msg with title "編集できませんでした" buttons {"OK"} default button 1
+                    display dialog msg with title (my versionedTitle("編集できませんでした")) buttons {"OK"} default button 1
                 end try
             end repeat
             return
@@ -60,7 +66,7 @@ on processMovies(picks)
         set cmd to cmd & space & quoted form of (POSIX path of itemRef)
     end repeat
     set progress total steps to -1
-    set progress description to "音声トラック名をコピーしています"
+    set progress description to (my versionedTitle("音声トラック名をコピーしています"))
     set progress additional description to ((count of picks) as text) & " 件のファイルを順番に処理しています。"
     try
         set reportText to do shell script cmd
@@ -71,7 +77,7 @@ on processMovies(picks)
         set heading to "処理結果をご確認ください"
     end try
     set progress total steps to 0
-    display dialog reportText with title heading buttons {"OK"} default button "OK"
+    display dialog reportText with title (my versionedTitle(heading)) buttons {"OK"} default button "OK"
 end processMovies
 
 on editMovie(baseCmd, filePath, batchFiles, allowSkip)
@@ -121,19 +127,19 @@ on editMovie(baseCmd, filePath, batchFiles, allowSkip)
             set previewText to do shell script cmd & " --preview" & saveArgs
             set recap to recap & return & return & previewText
         end if
-        set reply to button returned of (display dialog recap & return & return & "元の動画と同じフォルダに別名で保存します。" with title "タイトルと言語の確認" buttons {"中止", "戻る", "保存"} default button 3 cancel button 1)
+        set reply to button returned of (display dialog recap & return & return & "元の動画と同じフォルダに別名で保存します。" with title (my versionedTitle("タイトルと言語の確認")) buttons {"中止", "戻る", "保存"} default button 3 cancel button 1)
         if reply is "保存" then exit repeat
     end repeat
     if batchMode then
         set progress total steps to -1
-        set progress description to "各動画の音声タイトルを設定しています"
+        set progress description to (my versionedTitle("各動画の音声タイトルを設定しています"))
         set resultText to do shell script cmd & saveArgs
         set progress total steps to 0
-        display dialog resultText with title "一括編集の結果" buttons {"OK"} default button 1
+        display dialog resultText with title (my versionedTitle("一括編集の結果")) buttons {"OK"} default button 1
         return
     end if
     set resultText to do shell script cmd & fileArg
-    display dialog (last paragraph of resultText) with title "編集結果" buttons {"OK"} default button 1
+    display dialog (last paragraph of resultText) with title (my versionedTitle("編集結果")) buttons {"OK"} default button 1
 end editMovie
 
 on labelAt(parentView, labelValue, x, y, w, boldFlag)
@@ -154,7 +160,7 @@ on editPanel(movieName, rows, edits, languageIndexes, allowSkip, syncOption)
     set numTracks to count of edits
     set langLabels to {"変更なし", "日本語  ·  jpn", "英語  ·  eng", "中国語  ·  zho", "韓国語  ·  kor", "フランス語  ·  fra", "ドイツ語  ·  deu", "イタリア語  ·  ita", "スペイン語  ·  spa", "ポルトガル語  ·  por", "ロシア語  ·  rus", "タイ語  ·  tha", "フィンランド語  ·  fin", "未指定  ·  und"}
     set editAlert to current application's NSAlert's alloc()'s init()
-    editAlert's setMessageText:"音声トラックの編集"
+    editAlert's setMessageText:(my versionedTitle("音声トラックの編集"))
     editAlert's setInformativeText:(movieName & return & "編集したタイトルは name・handler_name・©nam・titl に反映します。空欄の場合、タイトルが未設定なら元の name を使います。")
     editAlert's addButtonWithTitle:"確認へ"
     editAlert's addButtonWithTitle:"キャンセル"
