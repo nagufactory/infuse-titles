@@ -125,31 +125,43 @@ def labels(data, tr):
                 out[item.tag] = raw.rstrip(b'\0').decode('utf-8','replace')
     return out
 
-def titled_track(data, target, title):
+def titled_track(data, target, title, sync_names):
     raw = title.encode('utf-8')
-    check(0 < len(raw) <= 65535 and title.strip(), 'タイトルの長さが不正です。')
-    # QuickTime user data: UTF-8 のバイト数、言語 und、文字列。
+    check(0 < len(raw) <= 65535 and title.strip() and b'\0' not in raw,
+          'タイトルの長さまたは文字が不正です。')
     tag = pack(TITLE, struct.pack('>HH', len(raw), 0x55c4) + raw)
-    def parts(parent):
-        for item in children(data, parent):
-            yield item, data[item.start:item.end]
-    udta = find(children(data, target), b'udta', True)
-    other = b''.join(raw for item, raw in parts(udta) if item.tag != TITLE) if udta else b''
-    new_udta = pack(b'udta', other + tag)
-    if udta:
-        track = data[target.body:udta.start] + new_udta + data[udta.end:target.end]
-    else:
-        track = data[target.body:target.end] + new_udta
-    return pack(b'trak', track)
+    items = children(data, target)
+    udta = find(items, b'udta', True)
+    mdia = find(items, b'mdia')
+    replace = (TITLE, b'name') if sync_names else (TITLE,)
+    kept = b''.join(data[b.start:b.end] for b in children(data, udta)
+                    if b.tag not in replace) if udta else b''
+    new_udta = pack(b'udta', kept + (pack(b'name', raw) if sync_names else b'') + tag)
+    parts = []
+    for item in items:
+        if item == udta:
+            parts.append(new_udta)
+        elif item == mdia and sync_names:
+            # Keep the handler type, flags and reserved fields intact.
+            h = find(children(data, mdia), b'hdlr')
+            check(h.body + 24 <= h.end and data[h.body+8:h.body+12] == b'soun')
+            handler = pack(b'hdlr', data[h.body:h.body+24] + raw + b'\0')
+            parts.append(pack(b'mdia', data[mdia.body:h.start] + handler
+                              + data[h.end:mdia.end]))
+        else:
+            parts.append(data[item.start:item.end])
+    if udta is None:
+        parts.append(new_udta)
+    return pack(b'trak', b''.join(parts))
 
-def apply_titles(data, moov, changes):
+def apply_titles(data, moov, changes, sync_names):
     # 元の moov の位置を基準に全トラックをまとめて組み直す。
     parts = []
     cursor = moov.body
     for track, title in changes:
         check(cursor <= track.start)
         parts.append(data[cursor:track.start])
-        parts.append(titled_track(data, track, title))
+        parts.append(titled_track(data, track, title, sync_names))
         cursor = track.end
     parts.append(data[cursor:moov.end])
     return pack(b'moov', b''.join(parts))
@@ -201,7 +213,7 @@ def plan_titles(data, tracks, args):
             continue
         if args.set_title:
             title=args.set_title[number-1]
-            if not title.strip() or title==current:
+            if not title.strip() or title == current == name == handler:
                 continue
         elif args.title is not None:
             if number != args.track:
@@ -480,7 +492,8 @@ def process_once(path, args, original):
         dest = output_path(path, args.set_title)
         if os.path.lexists(dest):
             return '出力済み'
-        updated = apply_titles(data, moov, changes) if changes else data
+        sync_names = args.title is not None or bool(args.set_title)
+        updated = apply_titles(data, moov, changes, sync_names) if changes else data
         result = update_offsets(updated, old, media)
         print(f'音声 {len(language_changes.union(t for t, _ in changes))} 件を更新し、別ファイルにコピーします。', flush=True)
         temp = dest.with_name(f'.infuse-{uuid.uuid4().hex}.part')

@@ -22,6 +22,9 @@ class LanguageTest(unittest.TestCase):
             cmd = [sys.executable, CLI]
             sp.check_output(cmd + ['--track','2','--title','副音声',src])
             before = src.with_suffix('.infuse.mp4')
+            for key in ('name', 'handler_name', 'title'):
+                self.assertEqual(tags(before)[1][key], '副音声')
+            self.assertEqual(tags(before)[0], tags(src)[0])
             sp.check_output(cmd + ['--track','2','--language','jpn',before])
             after = before.with_suffix('.infuse.mp4')
             expected = tags(before)
@@ -36,5 +39,6 @@ class LanguageTest(unittest.TestCase):
             for path in [src.with_suffix('.infuse-2.mp4'),second.with_suffix('.infuse.mp4')]:
                 info = tags(path)
                 self.assertEqual(info[0]['language'],'jpn')
-                self.assertEqual(info[0]['title'],'本編')
+                for key in ('name', 'handler_name', 'title'):
+                    self.assertEqual(info[0][key], '本編')
                 self.assertEqual(info[1],tags(src)[1])

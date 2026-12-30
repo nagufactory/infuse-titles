@@ -100,12 +100,17 @@ on editMovie(baseCmd, filePath, batchFiles, allowSkip)
             set end of edits to text 2 thru -1 of initialVal
         end if
     end repeat
+    copy edits to originalTitles
+    set syncOption to {0}
     repeat
-        if not my editPanel(movieName, rows, edits, languageIndexes, allowSkip) then return
+        if not my editPanel(movieName, rows, edits, languageIndexes, allowSkip, syncOption) then return
         set cmd to baseCmd
         set recap to movieName & return
         repeat with i from 1 to numTracks
             set t to item i of edits
+            considering case, diacriticals, punctuation, hyphens, white space
+                if (item 1 of syncOption) is 0 and t is (item i of originalTitles) then set t to ""
+            end considering
             set langCode to item ((item i of languageIndexes) + 1) of codes
             set cmd to cmd & " --set-title=" & quoted form of t & " --set-language=" & quoted form of langCode
             if t is "" then set t to "（変更なし）"
@@ -145,23 +150,27 @@ on labelAt(parentView, labelValue, x, y, w, boldFlag)
     parentView's addSubview:fieldObj
 end labelAt
 
-on editPanel(movieName, rows, edits, languageIndexes, allowSkip)
+on editPanel(movieName, rows, edits, languageIndexes, allowSkip, syncOption)
     set numTracks to count of edits
     set langLabels to {"変更なし", "日本語  ·  jpn", "英語  ·  eng", "中国語  ·  zho", "韓国語  ·  kor", "フランス語  ·  fra", "ドイツ語  ·  deu", "イタリア語  ·  ita", "スペイン語  ·  spa", "ポルトガル語  ·  por", "ロシア語  ·  rus", "タイ語  ·  tha", "未指定  ·  und"}
     set editAlert to current application's NSAlert's alloc()'s init()
     editAlert's setMessageText:"音声トラックの編集"
-    editAlert's setInformativeText:(movieName & return & "空欄のタイトルと「変更なし」の言語は元の設定を保持します。")
+    editAlert's setInformativeText:(movieName & return & "編集したタイトルは name・handler_name・©nam に反映します。空欄は変更しません。")
     editAlert's addButtonWithTitle:"確認へ"
     editAlert's addButtonWithTitle:"キャンセル"
     if allowSkip then editAlert's addButtonWithTitle:"この動画をスキップ"
     set fullHeight to 68 * numTracks
     set visibleHeight to 340
     if fullHeight < visibleHeight then set visibleHeight to fullHeight
-    set panelView to current application's NSView's alloc()'s initWithFrame:{{0, 0}, {680, visibleHeight + 29}}
-    my labelAt(panelView, "元の名前", 4, visibleHeight + 4, 150, true)
-    my labelAt(panelView, "タイトル", 164, visibleHeight + 4, 242, true)
-    my labelAt(panelView, "言語", 463, visibleHeight + 4, 170, true)
-    set scrollBox to current application's NSScrollView's alloc()'s initWithFrame:{{0, 0}, {680, visibleHeight}}
+    set panelView to current application's NSView's alloc()'s initWithFrame:{{0, 0}, {680, visibleHeight + 59}}
+    my labelAt(panelView, "元の名前", 4, visibleHeight + 34, 150, true)
+    my labelAt(panelView, "タイトル", 164, visibleHeight + 34, 242, true)
+    my labelAt(panelView, "言語", 463, visibleHeight + 34, 170, true)
+    set syncBox to current application's NSButton's checkboxWithTitle:"入力済みのタイトルも3項目に反映する（空欄を除く）" target:(missing value) action:(missing value)
+    syncBox's setFrame:{{4, 2}, {650, 24}}
+    syncBox's setState:(item 1 of syncOption)
+    panelView's addSubview:syncBox
+    set scrollBox to current application's NSScrollView's alloc()'s initWithFrame:{{0, 30}, {680, visibleHeight}}
     scrollBox's setHasVerticalScroller:true
     scrollBox's setAutohidesScrollers:true
     scrollBox's setDrawsBackground:false
@@ -200,6 +209,7 @@ on editPanel(movieName, rows, edits, languageIndexes, allowSkip)
     set answerCode to (editAlert's runModal()) as integer
     if answerCode is 1001 then error number -128
     if answerCode is not 1000 then return false
+    set item 1 of syncOption to (syncBox's state()) as integer
     repeat with n from 1 to numTracks
         set item n of edits to ((item n of fields)'s stringValue()) as text
         set item n of languageIndexes to ((item n of menus)'s indexOfSelectedItem()) as integer
