@@ -10,11 +10,14 @@ bundle.parent.mkdir(exist_ok=True)
 subprocess.run(['osacompile', '-o', bundle, 'editor.applescript'], check=True)
 app = bundle / 'Contents'
 shutil.copyfile('infuse_title.py',app/'Resources/infuse_title.py')
+helper = app/'MacOS/InfuseProgress'
+subprocess.run(['swiftc','-O','Progress.swift','-o',helper],check=True)
+subprocess.run(['codesign','--force','--sign','-',helper],check=True)
 p=app/'Info.plist'
 d=plistlib.loads(p.read_bytes())
 for k in list(d):
     if k.startswith('NS') and k.endswith('UsageDescription'): del d[k]
-d.update(CFBundleIdentifier='local.mp4.infusetitles',CFBundleVersion='15',CFBundleShortVersionString='3.12',CFBundleDevelopmentRegion='ja',CFBundleDocumentTypes=[dict(CFBundleTypeExtensions=['mp4','m4v'],CFBundleTypeRole='Viewer',LSHandlerRank='Alternate',LSItemContentTypes=['public.mpeg-4','com.apple.m4v-video'])])
+d.update(CFBundleIdentifier='local.mp4.infusetitles',CFBundleVersion='16',CFBundleShortVersionString='3.13',CFBundleDevelopmentRegion='ja',CFBundleDocumentTypes=[dict(CFBundleTypeExtensions=['mp4','m4v'],CFBundleTypeRole='Viewer',LSHandlerRank='Alternate',LSItemContentTypes=['public.mpeg-4','com.apple.m4v-video'])])
 p.write_bytes(plistlib.dumps(d))
 subprocess.run(['codesign', '--force', '--sign', '-', bundle], check=True)
 subprocess.run(['codesign', '--verify', '--deep', '--strict', bundle], check=True)

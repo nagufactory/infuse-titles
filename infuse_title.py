@@ -27,6 +27,63 @@ from typing import NamedTuple
 TITLE = b'\xa9nam'
 UINT32 = 2**32 - 1
 
+class Progress:
+    """Send only the latest snapshot to this job's local UI."""
+    def __init__(self):
+        self.folder = None
+        self.file = ''
+        self.phase = ''
+        self.total = self.done = self.last = 0
+
+    def open(self, version):
+        import atexit
+        helper = Path(__file__).resolve().parents[1] / 'MacOS/InfuseProgress'
+        self.folder = Path(tempfile.mkdtemp(prefix='InfuseProgress-'))
+        try:
+            self.ui = subprocess.Popen([helper, self.folder, version],
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL)
+        except OSError:
+            shutil.rmtree(self.folder, ignore_errors=True)
+            raise
+        atexit.register(self.close)
+
+    def close(self):
+        shutil.rmtree(self.folder, ignore_errors=True)
+        try:
+            self.ui.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            self.ui.terminate()
+
+    def begin(self, phase, total=0):
+        self.phase, self.total, self.done = phase, total, 0
+        self.started = time.time()
+        self.last = 0
+        self.advance(0)
+
+    def advance(self, size):
+        if self.folder is None:
+            return
+        self.done += size
+        now = time.monotonic()
+        if size and now - self.last < 0.25 and self.done < self.total:
+            return
+        self.last = now
+        if (self.folder / 'stop').exists():
+            raise SystemExit('処理を停止しました。')
+        payload = dict(file=self.file, phase=self.phase, done=self.done,
+                       total=self.total, started=self.started, updated=time.time())
+        try:
+            tmp = self.folder / 'next'
+            tmp.write_text(json.dumps(payload), encoding='utf-8')
+            tmp.replace(self.folder / 'state')
+        except OSError:
+            # UI updates must never invalidate an otherwise successful transfer.
+            pass
+
+progress = Progress()
+
+
 class Box(NamedTuple):
     tag: bytes
     start: int
@@ -277,6 +334,7 @@ def copy_bytes(src, dst, count):
         buf = src.read(min(count, 8 * 1024 * 1024))
         check(buf, '入力ファイルが途中で終了しました。')
         dst.write(buf)
+        progress.advance(len(buf))
         count -= len(buf)
 
 def publish(temp, dest):
@@ -323,6 +381,7 @@ def network_mount(path):
 def retry_transfer(operation):
     for delay in (0, 3, 8):
         if delay:
+            progress.begin(f'転送を再試行します（{delay}秒後）')
             time.sleep(delay)
         try:
             return operation()
@@ -340,6 +399,8 @@ def transfer(source, target):
                 break
             dst.write(block)
             h.update(block)
+            progress.advance(len(block))
+        progress.begin('Macへの書き込みを確定中')
         dst.flush()
         os.fsync(dst.fileno())
         check(os.fstat(dst.fileno()).st_size == os.fstat(src.fileno()).st_size,
@@ -351,6 +412,7 @@ def checksum(path):
     with path.open('rb') as f:
         for block in iter(lambda: f.read(1024 * 1024), b''):
             h.update(block)
+            progress.advance(len(block))
     return h.digest()
 
 def output_path(path, numbered):
@@ -387,6 +449,7 @@ def stage_network(path, args, mount):
         check(file_identity(path) == original, 'NAS上の元動画が変わりました。')
 
     def download():
+        progress.begin("NASからMacにコピー中", original[1])
         verify_original()
         local.unlink(missing_ok=True)
         transfer(path, local)
@@ -394,6 +457,8 @@ def stage_network(path, args, mount):
         check(local.stat().st_size == original[1], 'ダウンロードが不完全です。')
 
     def upload():
+        output_size = finished.stat().st_size
+        progress.begin("NASへ転送中", output_size)
         verify_original()
         # SMB need not support RENAME_EXCL. Create only a new output.
         owned = None
@@ -404,8 +469,11 @@ def stage_network(path, args, mount):
                 for block in iter(lambda: src.read(1024 * 1024), b''):
                     expected.update(block)
                     dst.write(block)
+                    progress.advance(len(block))
+                progress.begin('NASへの書き込みを確定中')
                 dst.flush()
                 os.fsync(dst.fileno())
+            progress.begin('NASの保存内容を照合中', output_size)
             if checksum(dest) != expected.digest():
                 raise OSError(errno.EIO, 'NASへの転送内容が一致しません。')
             verify_original()
@@ -421,6 +489,7 @@ def stage_network(path, args, mount):
     try:
         print('NASからMacにコピーしています。', flush=True)
         retry_transfer(download)
+        progress.begin('タイトルと言語を編集中')
         status = process_direct(local, args)
         if status != '保存':
             return status
@@ -429,6 +498,8 @@ def stage_network(path, args, mount):
             local.unlink()
             print('NASに転送して照合しています。', flush=True)
             retry_transfer(upload)
+        except SystemExit as exc:
+            raise SystemExit(f'{exc}\nMacの一時保存先\n{finished}') from exc
         except (OSError, ValueError) as exc:
             raise ValueError(f'NASへの保存を確認できません。{exc}\nMacの一時保存先（早めに移動してください）\n{finished}') from exc
         keep = False
@@ -439,10 +510,12 @@ def stage_network(path, args, mount):
             shutil.rmtree(work, ignore_errors=True)
 
 def process_file(path, args):
+    progress.begin('動画を確認中')
     if not (args.fields or args.list or args.preview):
         mount = network_mount(path)
         if mount:
             return stage_network(path, args, mount)
+    progress.begin('タイトルと言語を編集中')
     return process_direct(path, args)
 
 def process_direct(path, args):
@@ -510,13 +583,16 @@ def process_once(path, args, original):
         temp = dest.with_name(f'.infuse-{uuid.uuid4().hex}.part')
         created = False
         try:
+            progress.begin('タイトルと言語を編集中・Macに保存中', total - length + len(result))
             with temp.open('xb') as dst:
                 created = True
                 src.seek(0)
                 copy_bytes(src, dst, old.start)
                 dst.write(result)
+                progress.advance(len(result))
                 src.seek(old.end)
                 copy_bytes(src, dst, total-old.end)
+                progress.begin('保存内容を確認中')
                 dst.flush()
                 os.fsync(dst.fileno())
                 check(os.fstat(dst.fileno()).st_size == total - length + len(result),
@@ -543,6 +619,7 @@ def run(args):
     results = []
     seen = set()
     for index, path in enumerate(args.files, 1):
+        progress.file = f'{index} / {total}　{path.name}'
         if not args.summary:
             print(f'\n[{index}/{total}] {path}', flush=True)
         try:
@@ -612,6 +689,9 @@ if __name__ == '__main__':
     if args.set_language and not args.set_title:
         parser.error('--set-language requires --set-title')
     args.reference=None
+    if os.environ.get('INFUSE_PROGRESS_VERSION') and not (args.preview or args.fields or args.list or args.names):
+        progress.file = args.files[0].name
+        progress.open(os.environ['INFUSE_PROGRESS_VERSION'])
     if args.names:
         args.fields = True
     if args.fields or (args.set_title and not args.summary):
