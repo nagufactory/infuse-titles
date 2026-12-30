@@ -1,0 +1,364 @@
+#!/usr/bin/env python3
+"""HandBrake の通常の MP4/M4V 用。音声の trak/udta/©nam を別ファイルで追加・更新。
+例: python3 infuse_title.py movie1.mp4 "movie 2.mp4"
+    python3 infuse_title.py --track 1 --title Stereo movie.mp4
+    python3 infuse_title.py --list movie.mp4
+自動モード（既定）では各音声の name を同じ音声の ©nam にコピーします。
+空の name は無視します。既存の ©nam が異なる場合は出力側で更新します。
+必要なものは Python 3.9 以降の標準ライブラリのみ。番号は音声だけを 1 から数える。
+"""
+import argparse, json, subprocess
+import os
+import struct
+import sys
+from contextlib import redirect_stdout
+from io import BytesIO, StringIO
+from pathlib import Path
+from typing import NamedTuple
+
+TITLE = b'\xa9nam'
+UINT32 = 2**32 - 1
+
+class Box(NamedTuple):
+    tag: bytes
+    start: int
+    body: int
+    end: int
+
+def check(ok, message='MP4 の構造を確認できません。処理を中止します。'):
+    if not ok:
+        raise ValueError(message)
+
+def boxes(f, start, end):
+    while start < end:
+        f.seek(start)
+        check(end - start >= 8)
+        size, tag = struct.unpack('>I4s', f.read(8))
+        if size == 1:
+            size, = struct.unpack('>Q', f.read(8))
+        elif size == 0:
+            size = end - start
+        check(f.tell() <= start + size <= end)
+        yield Box(tag, start, f.tell(), start + size)
+        start += size
+
+def children(data, parent):
+    return list(boxes(BytesIO(data), parent.body, parent.end))
+
+def find(items, tag, optional=False):
+    found = [item for item in items if item.tag == tag]
+    if optional and not found:
+        return None
+    check(len(found) == 1, f'{tag!r} が一意に決まりません。')
+    return found[0]
+
+def pack(tag, data):
+    return struct.pack('>I4s', len(data) + 8, tag) + data
+
+def audio_tracks(data, moov):
+    for tr in children(data, moov):
+        if tr.tag != b'trak':
+            continue
+        mdia = find(children(data, tr), b'mdia')
+        hdlr = find(children(data, mdia), b'hdlr')
+        p = hdlr.body
+        check(hdlr.end >= p + 24)
+        if data[p+8:p+12] == b'soun':
+            yield tr, data[p+24:hdlr.end].rstrip(b'\0').decode('utf-8','replace')
+
+def labels(data, tr):
+    udta = find(children(data, tr), b'udta', True)
+    out = {}
+    if udta:
+        for item in children(data, udta):
+            if item.tag in (TITLE, b'name'):
+                raw = data[item.body:item.end]
+                if item.tag == TITLE:
+                    raw = raw[4:4+int.from_bytes(raw[:2], 'big')]
+                out[item.tag] = raw.rstrip(b'\0').decode('utf-8','replace')
+    return out
+
+def titled_track(data, target, title):
+    raw = title.encode('utf-8')
+    check(0 < len(raw) <= 65535 and title.strip(), 'タイトルの長さが不正です。')
+    # QuickTime user data: UTF-8 のバイト数、言語 und、文字列。
+    tag = pack(TITLE, struct.pack('>HH', len(raw), 0x55c4) + raw)
+    def parts(parent):
+        for item in children(data, parent):
+            yield item, data[item.start:item.end]
+    udta = find(children(data, target), b'udta', True)
+    other = b''.join(raw for item, raw in parts(udta) if item.tag != TITLE) if udta else b''
+    new_udta = pack(b'udta', other + tag)
+    if udta:
+        track = data[target.body:udta.start] + new_udta + data[udta.end:target.end]
+    else:
+        track = data[target.body:target.end] + new_udta
+    return pack(b'trak', track)
+
+def apply_titles(data, moov, changes):
+    # 元の moov の位置を基準に全トラックをまとめて組み直す。
+    parts = []
+    cursor = moov.body
+    for track, title in changes:
+        check(cursor <= track.start)
+        parts.append(data[cursor:track.start])
+        parts.append(titled_track(data, track, title))
+        cursor = track.end
+    parts.append(data[cursor:moov.end])
+    return pack(b'moov', b''.join(parts))
+
+def audio_info(path):
+    streams = []
+    try:
+        streams = json.loads(subprocess.check_output([
+            'ffprobe','-v','error','-select_streams','a','-show_entries',
+            'stream=codec_name,channels:stream_tags=language','-of','json',str(path)
+        ],timeout=15))['streams']
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        pass
+    return streams
+
+def show_fields(path, data, tracks):
+    streams = audio_info(path)
+    print(path.name.replace('\n',' ').replace('\r',' '))
+    for i,(tr,handler) in enumerate(tracks):
+        tags = labels(data,tr)
+        name = tags.get(b'name','')
+        current = tags.get(TITLE,'')
+        desc = ''
+        if len(streams)==len(tracks):
+            a=streams[i]
+            lang=a.get('tags',{}).get('language','und')
+            desc = f"　{a.get('codec_name','').upper()}　{a.get('channels','?')}ch"
+            if lang!='und': desc += '　'+lang
+        line = f"音声 {i+1} / {len(tracks)}{desc}　元の名前　{name or 'なし'}"
+        for val in (line, '='+(current or name)):
+            print(val.replace('\n',' ').replace('\r',' ').replace('\0',''))
+
+def plan_titles(data, tracks, args):
+    changes = []
+    if args.set_title:
+        check(len(args.set_title)==len(tracks),'音声トラック数が一致しません。')
+    if args.title is not None:
+        check(1 <= args.track <= len(tracks), '指定された音声番号がありません。')
+    for number, (tr, handler) in enumerate(tracks, 1):
+        items = labels(data, tr)
+        name = items.get(b'name', '')
+        current = items.get(TITLE, '')
+        if args.list:
+            print(f"音声 {number}   name={name!r}   handler_name={handler!r}   ©nam={current!r}")
+            continue
+        if args.set_title:
+            title=args.set_title[number-1]
+            if not title.strip() or title==current:
+                continue
+        elif args.title is not None:
+            if number != args.track:
+                continue
+            title = args.title
+        else:
+            if not name.strip():
+                print(f'音声 {number}   name が空のため変更なし（©nam={current!r}）')
+                continue
+            if name == current:
+                print(f'音声 {number}   ©nam={current!r} は設定済み')
+                continue
+            check('\ufffd' not in name and '\0' not in name,
+                  f'音声 {number} の name を正しく読み取れません。')
+            title = name
+        print(f'音声 {number}   ©nam  {current!r} → {title!r}')
+        changes.append((tr, title))
+    return changes
+
+def update_offsets(data, old, media):
+    # Web 最適化ファイルでは moov が mdat の前にある。全トラックの参照位置を補正。
+    delta = len(data) - (old.end - old.start)
+    result = bytearray(data)
+    def visit(parent):
+        for item in children(data, parent):
+            tag, start, p, end = item
+            check(tag not in (b'mvex', b'cmov', b'saio', b'senc', b'iloc'),
+                  'フラグメント化・圧縮・暗号化などの特殊なファイルには対応していません。')
+            if tag in (b'trak', b'mdia', b'minf', b'stbl'):
+                visit(item)
+            if tag not in (b'stco', b'co64'):
+                continue
+            fmt = struct.Struct('>I' if tag == b'stco' else '>Q')
+            count, = struct.unpack_from('>I', data, p + 4)
+            check(p + 8 + count * fmt.size == end)
+            for i in range(p + 8, end, fmt.size):
+                pos, = fmt.unpack_from(data, i)
+                check(any(m.body <= pos < m.end for m in media),
+                      'ファイル外のデータを参照するトラックには対応していません。')
+                if pos >= old.end and delta:
+                    check(fmt.size == 8 or pos + delta <= UINT32,
+                          '32ビットのチャンク位置の上限を超えるため中止しました。')
+                    fmt.pack_into(result, i, pos + delta)
+    visit(find(boxes(BytesIO(data), 0, len(data)), b'moov'))
+    return result
+
+def copy_bytes(src, dst, count):
+    while count:
+        buf = src.read(min(count, 8 * 1024 * 1024))
+        check(buf, '入力ファイルが途中で終了しました。')
+        dst.write(buf)
+        count -= len(buf)
+
+def process_file(path, args):
+    check(path.is_file(), '入力ファイルが見つかりません。')
+    with path.open('rb') as src:
+        info = os.fstat(src.fileno())
+        total = info.st_size
+        top = list(boxes(src, 0, total))
+        check(all(b.tag in (b'ftyp', b'free', b'skip', b'wide', b'moov', b'mdat') for b in top),
+              '通常の HandBrake MP4 以外の構造です。処理を中止しました。')
+        media = [b for b in top if b.tag == b'mdat']
+        check(media, '映像・音声データがありません。')
+        old = find(top, b'moov')
+        length = old.end - old.start
+        check(length <= 512 * 1024**2, 'メタデータが大きすぎます。')
+        src.seek(old.start)
+        data = src.read(length)
+        moov = find(boxes(BytesIO(data), 0, len(data)), b'moov')
+        tracks = list(audio_tracks(data, moov))
+        check(tracks, '音声トラックが見つかりません。')
+        if args.fields:
+            show_fields(path,data,tracks)
+            return '確認済み'
+        if args.set_title and args.summary:
+            if len(args.set_title)!=len(tracks):
+                return '音声数が異なるため除外'
+            streams=audio_info(path)
+            signature=[(a.get('codec_name'),a.get('channels'),a.get('tags',{}).get('language','und')) for a in streams]
+            if args.reference is None:
+                check(len(signature)==len(tracks),'先頭ファイルの音声構成を確認できません。')
+                args.reference=signature
+            elif signature!=args.reference:
+                return '音声構成が異なるため除外'
+        changes = plan_titles(data, tracks, args)
+        if args.list:
+            return '確認済み'
+        if not changes:
+            print('変更対象がないため、ファイルは作成しませんでした。')
+            return '変更なし'
+        if args.preview:
+            return '保存予定'
+        dest = path.with_name(path.stem + '.infuse' + path.suffix)
+        if args.set_title:
+            index=1
+            while os.path.lexists(dest):
+                index+=1
+                dest=path.with_name(f'{path.stem}.infuse-{index}{path.suffix}')
+        if os.path.lexists(dest):
+            return '出力済み'
+        updated = apply_titles(data, moov, changes)
+        result = update_offsets(updated, old, media)
+        print(f'音声 {len(changes)} 件を更新し、別ファイルにコピーします。', flush=True)
+        # 排他的に新規作成し、既存ファイルは開かない。中断時は作成途中のコピーだけを除去。
+        try:
+            dst = dest.open('xb')
+        except FileExistsError:
+            return '出力済み'
+        try:
+            with dst:
+                src.seek(0)
+                copy_bytes(src, dst, old.start)
+                dst.write(result)
+                src.seek(old.end)
+                copy_bytes(src, dst, total-old.end)
+                check(dst.tell() == total - length + len(result))
+                dst.flush()
+                os.fsync(dst.fileno())
+                now = os.fstat(src.fileno())
+                check((info.st_size, info.st_mtime_ns) == (now.st_size, now.st_mtime_ns),
+                      'コピー中に元ファイルが変更されました。')
+        except BaseException:
+            dest.unlink(missing_ok=True)
+            raise
+        print(f'保存しました。\n{dest}')
+        return '保存'
+
+def run(args):
+    total = len(args.files)
+    results = []
+    seen = set()
+    for index, path in enumerate(args.files, 1):
+        if not args.summary:
+            print(f'\n[{index}/{total}] {path}', flush=True)
+        try:
+            path = path.expanduser()
+            key = os.path.abspath(path)
+            if key in seen:
+                status = '重複'
+            else:
+                seen.add(key)
+                if args.summary:
+                    with redirect_stdout(StringIO()):
+                        status = process_file(path, args)
+                else:
+                    status = process_file(path, args)
+            detail = {'出力済み': '同名の出力があるため上書きしません。',
+                      '重複': '同じファイルが複数回指定されました。'}.get(status, '')
+        except (OSError, ValueError, struct.error, RuntimeError, OverflowError) as exc:
+            status, detail = 'エラー', str(exc)
+        if index==1 and args.set_title and args.reference is None:
+            print('先頭ファイルの確認に失敗したため中止しました。'+detail)
+            return 1
+        results.append((path, status, detail))
+        if detail and not args.summary:
+            print(f'{status}　{detail}', flush=True)
+
+    errors = sum(status == 'エラー' for _, status, _ in results)
+    action = '確認済み' if args.list else '保存'
+    if args.preview:
+        action='保存予定'
+    done = sum(status == action for _, status, _ in results)
+    skipped = total - done - errors
+    if total > 1 or args.summary:
+        print(f'合計 {total} 件　{action} {done} 件　スキップ {skipped} 件　エラー {errors} 件')
+        if args.summary:
+            if done and not args.preview:
+                print('元のファイルと同じフォルダに .infuse 付きで保存しました。')
+            issues = sorted((r for r in results if r[1] != action), key=lambda r: r[1] != 'エラー')
+            for path, status, detail in issues[:8]:
+                print(f'{path.name}　{status}　{detail}')
+            if len(issues) > 8:
+                print(f'ほか {len(issues) - 8} 件')
+        else:
+            for path, status, detail in results:
+                print(f'[{status}] {path}')
+    # 単一ファイル指定時の既存の終了コードを維持する。
+    if args.preview: return 0
+    return int(bool(errors) or (total == 1 and results[0][1] == '出力済み' and not args.summary))
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('files', nargs='+', type=Path, metavar='MP4', help='元の MP4 ファイル（複数指定可）')
+    parser.add_argument('--summary', action='store_true', help=argparse.SUPPRESS)
+    parser.add_argument('--track', type=int, help='--title で指定する音声番号（既定は 1）')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--auto', action='store_true', help='全音声の name から ©nam を自動設定（既定）')
+    mode.add_argument('--title', help='新しい音声タイトル')
+    mode.add_argument('--list', action='store_true', help='音声の名前を確認するだけで終了')
+    mode.add_argument('--fields',action='store_true',help=argparse.SUPPRESS)
+    mode.add_argument('--set-title',action='append',help=argparse.SUPPRESS)
+    parser.add_argument('--preview',action='store_true',help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    args.reference=None
+    if args.fields or (args.set_title and not args.summary):
+        if len(args.files)!=1:
+            parser.error('編集するファイルを1件指定してください。')
+        try:
+            status=process_file(args.files[0],args)
+            if status=='出力済み': sys.exit('出力先がすでに存在します。')
+        except (OSError, ValueError, struct.error) as exc:
+            sys.exit(str(exc))
+        sys.exit(0)
+    if args.track is not None and args.title is None:
+        parser.error('--track には --title を指定してください。全音声の自動処理には --track は不要です。')
+    if args.track is None:
+        args.track = 1
+    try:
+        sys.exit(run(args))
+    except KeyboardInterrupt:
+        sys.exit('中断しました。')

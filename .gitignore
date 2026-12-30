@@ -1,0 +1,12 @@
+.DS_Store
+__pycache__/
+*.pyc
+*.app/
+*.mp4
+*.m4v
+*.MP4
+*.M4V
+*.zip
+build/
+.env
+.venv/
