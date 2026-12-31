@@ -35,26 +35,6 @@ class Progress:
         self.phase = ''
         self.total = self.done = self.last = 0
 
-    def open(self, version):
-        import atexit
-        helper = Path(__file__).resolve().parents[1] / 'MacOS/InfuseProgress'
-        self.folder = Path(tempfile.mkdtemp(prefix='InfuseProgress-'))
-        try:
-            self.ui = subprocess.Popen([helper, self.folder, version],
-                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                       stderr=subprocess.DEVNULL)
-        except OSError:
-            shutil.rmtree(self.folder, ignore_errors=True)
-            raise
-        atexit.register(self.close)
-
-    def close(self):
-        shutil.rmtree(self.folder, ignore_errors=True)
-        try:
-            self.ui.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            self.ui.terminate()
-
     def begin(self, phase, total=0):
         self.phase, self.total, self.done = phase, total, 0
         self.started = time.time()
@@ -735,9 +715,9 @@ if __name__ == '__main__':
         if warning:
             sys.exit(warning)
     args.reference=None
-    if os.environ.get('INFUSE_PROGRESS_VERSION') and not (args.preview or args.fields or args.list or args.names):
+    if os.environ.get('INFUSE_PROGRESS_DIR') and not (args.preview or args.fields or args.list or args.names):
         progress.file = args.files[0].name
-        progress.open(os.environ['INFUSE_PROGRESS_VERSION'])
+        progress.folder = Path(os.environ['INFUSE_PROGRESS_DIR'])
     if args.names:
         args.fields = True
     if args.fields or (args.set_title and not args.summary):

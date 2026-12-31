@@ -26,20 +26,22 @@ on askChoice(headingText, bodyText, primaryLabel, otherLabel, cancelLabel)
     error number -128
 end askChoice
 
-on runWithProgress(shellCmd)
-    -- The progress UI runs in another process. Finish dismissing this app's
-    -- modal windows before the synchronous shell command blocks its event loop.
+on reopen
     set hostApp to current application's NSApplication's sharedApplication()
-    hostApp's hide:(missing value)
-    try
-        (current application's NSRunLoop's mainRunLoop())'s runUntilDate:(current application's NSDate's dateWithTimeIntervalSinceNow:0.15)
-        set savedReport to do shell script "export INFUSE_PROGRESS_VERSION=" & quoted form of ((current application's NSBundle's mainBundle()'s objectForInfoDictionaryKey:"CFBundleShortVersionString") as text) & "; " & shellCmd
-    on error errText number errNum
-        hostApp's unhideWithoutActivation()
-        error errText number errNum
-    end try
-    hostApp's unhideWithoutActivation()
-    return savedReport
+    set activePanel to hostApp's modalWindow()
+    if activePanel is not missing value then activePanel's makeKeyAndOrderFront:(missing value)
+end reopen
+
+on runWithProgress(shellCmd)
+    set hostBundle to current application's NSBundle's mainBundle()
+    set panelPath to (hostBundle's builtInPlugInsPath())'s stringByAppendingPathComponent:"InfuseProgress.bundle"
+    set panelBundle to current application's NSBundle's bundleWithPath:panelPath
+    set controller to panelBundle's principalClass()
+    if controller is missing value then error "進捗画面を読み込めませんでした。"
+    set outcome to controller's runCommand:shellCmd
+    set reportText to (outcome's objectAtIndex:1) as text
+    if not ((outcome's objectAtIndex:0) as boolean) then error reportText
+    return reportText
 end runWithProgress
 
 -- Wait locally for acknowledgement without a pending display dialog AppleEvent.
