@@ -52,18 +52,47 @@ on showResult(headingText, reportBody)
     resultAlert's runModal()
 end showResult
 
+-- Return from each open event before displaying modal UI so Finder can
+-- finish dispatching the remaining URLs from the same drop.
+property pendingMovies : {}
+property busyEditing : false
+property lastDelivery : 0.0
+
 on run
+    set busyEditing to true
     try
         set picks to choose file with prompt ((my versionedTitle("Infuse Titles")) & "　音声タイトルを設定する MP4 または M4V を選択してください。") of type {"mp4", "m4v"} with multiple selections allowed
         my processMovies(picks)
-    on error number -128
-        return
+    on error msg number errNum
+        if errNum is not -128 then my showResult("処理結果をご確認ください", msg)
     end try
+    set busyEditing to false
+    if pendingMovies is {} then quit
 end run
 
 on open picks
-    my processMovies(picks)
+    set pendingMovies to pendingMovies & picks
+    set lastDelivery to (current application's NSDate's timeIntervalSinceReferenceDate()) as real
 end open
+
+on idle
+    if busyEditing then return 1
+    if pendingMovies is {} then return 1
+    set nowTime to (current application's NSDate's timeIntervalSinceReferenceDate()) as real
+    if nowTime - lastDelivery < 1.0 then return 1
+    set busyEditing to true
+    set batchPicks to pendingMovies
+    set pendingMovies to {}
+    set lastDelivery to 0.0
+    try
+        my processMovies(batchPicks)
+    on error msg number errNum
+        if errNum is not -128 then my showResult("処理結果をご確認ください", msg)
+    end try
+    set busyEditing to false
+    if pendingMovies is {} then quit
+    return 1
+end idle
 
 on processMovies(picks)
     if (count of picks) is 0 then return
