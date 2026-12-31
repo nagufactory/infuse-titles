@@ -6,6 +6,31 @@ struct Snapshot: Decodable {
     let started, updated: Double
 }
 
+// Draw exactly the same integer percentage as the label, without interpolation.
+final class TransferBar: NSView {
+    var value = 0 {
+        didSet {
+            needsDisplay = true
+            setAccessibilityValue(NSNumber(value:value))
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let track = bounds.insetBy(dx:0, dy:4)
+        let outline = NSBezierPath(roundedRect:track, xRadius:4, yRadius:4)
+        NSColor.quaternaryLabelColor.setFill()
+        outline.fill()
+        guard value > 0 else { return }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        outline.addClip()
+        var fill = track
+        fill.size.width = track.width * CGFloat(value) / 100
+        NSColor.controlAccentColor.setFill()
+        NSBezierPath(rect:fill).fill()
+    }
+}
+
 final class Controls: NSObject {
     var folder: URL!
     @objc func cancel(_ sender:NSButton) {
@@ -64,10 +89,27 @@ final class ProgressController: NSObject {
         percent.setFrameOrigin(NSPoint(x:416,y:141))
         percent.alignment = .right
         percent.textColor = .controlAccentColor
-        let bar = NSProgressIndicator(frame:NSRect(x:22,y:118,width:466,height:16))
-        bar.style = .bar
-        bar.maxValue = 1
+        let bar = TransferBar(frame:NSRect(x:22,y:118,width:466,height:16))
+        bar.setAccessibilityElement(true)
+        bar.setAccessibilityRole(.progressIndicator)
+        bar.setAccessibilityMinValue(0)
+        bar.setAccessibilityMaxValue(100)
+        bar.isHidden = true
         view.addSubview(bar)
+        let busy = NSProgressIndicator(frame:bar.frame)
+        busy.style = .bar
+        busy.isIndeterminate = true
+        view.addSubview(busy)
+        busy.startAnimation(nil)
+        func showPercent(_ value: Int) {
+            if !busy.isHidden {
+                busy.stopAnimation(nil)
+                busy.isHidden = true
+            }
+            bar.isHidden = false
+            bar.value = value
+            percent.stringValue = "\(value)%"
+        }
         let amount = label(83,466,13)
         let estimate = label(42,365,13)
         let note = label(15,365,12)
@@ -99,17 +141,18 @@ final class ProgressController: NSObject {
             file.stringValue = s.file
             file.toolTip = s.file
             stage.stringValue = s.phase
-            bar.isIndeterminate = s.total <= 0
             if s.total <= 0 {
-                bar.startAnimation(nil)
+                bar.isHidden = true
+                if busy.isHidden {
+                    busy.isHidden = false
+                    busy.startAnimation(nil)
+                }
                 amount.stringValue = "経過時間　" + duration(elapsed)
                 percent.stringValue = ""
                 estimate.stringValue = ""
             } else {
-                bar.stopAnimation(nil)
-                let progress = min(1,Double(s.done)/Double(s.total))
-                bar.doubleValue = progress
-                percent.stringValue = "\(Int(progress*100))%"
+                let value = s.done >= s.total ? 100 : min(99, Int(100 * Double(s.done) / Double(s.total)))
+                showPercent(value)
                 let speed = Double(s.done)/elapsed
                 let rate = s.done == 0 ? "計測中" : bytes(speed)+"/秒"
                 amount.stringValue = bytes(Double(s.done))+" / "+bytes(Double(s.total))+"　　 平均速度　"+rate
@@ -152,10 +195,7 @@ final class ProgressController: NSObject {
                         if tick < holdUntil { return }
                     }
                 }
-                bar.stopAnimation(nil)
-                bar.isIndeterminate = false
-                bar.doubleValue = bar.maxValue
-                percent.stringValue = "100%"
+                showPercent(100)
                 stage.stringValue = "保存完了"
                 estimate.stringValue = ""
                 note.stringValue = ""
