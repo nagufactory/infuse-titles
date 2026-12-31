@@ -88,11 +88,13 @@ final class ProgressController: NSObject {
             if s >= 3600 { return "\(s/3600)時間\(s/60%60)分" }
             return s >= 60 ? "\(s/60)分\(s%60)秒" : "\(s)秒"
         }
-        func refresh() {
-            guard let raw = try? Data(contentsOf:folder.appendingPathComponent("state")),
-                  let s = try? JSONDecoder().decode(Snapshot.self,from:raw) else { return }
+        func snapshot(_ name: String) -> Snapshot? {
+            guard let raw = try? Data(contentsOf:folder.appendingPathComponent(name)) else { return nil }
+            return try? JSONDecoder().decode(Snapshot.self,from:raw)
+        }
+        func render(_ s: Snapshot) {
             let now = Date().timeIntervalSince1970
-            let elapsed = max(0.001,now-s.started)
+            let elapsed = max(0.001,(s.total > 0 && s.done == s.total ? s.updated : now)-s.started)
             let stalled = max(0,now-s.updated)
             file.stringValue = s.file
             file.toolTip = s.file
@@ -125,9 +127,50 @@ final class ProgressController: NSObject {
         let observer = NotificationCenter.default.addObserver(
             forName:NSApplication.didBecomeActiveNotification, object:app, queue:nil
         ) { _ in window.makeKeyAndOrderFront(nil) }
-        let timer = Timer(timeInterval:0.25,repeats:true) { _ in
-            refresh()
-            if !task.isRunning { app.stopModal() }
+        var lastCompletion: Double?
+        var holdUntil = 0.0
+        var closeAt: Double?
+        let timer = Timer(timeInterval:0.1,repeats:true) { _ in
+            let tick = ProcessInfo.processInfo.systemUptime
+            if let deadline = closeAt {
+                if tick >= deadline { app.stopModal() }
+                return
+            }
+            if !task.isRunning {
+                guard task.terminationStatus == 0,
+                      fm.fileExists(atPath:folder.appendingPathComponent("saved").path)
+                else { app.stopModal(); return }
+                stop.isEnabled = false
+                if let final = snapshot("completed") {
+                    render(final)
+                    note.stringValue = ""
+                    if final.phase == "NASの保存内容を照合中" {
+                        if lastCompletion != final.updated {
+                            lastCompletion = final.updated
+                            holdUntil = tick + 0.4
+                        }
+                        if tick < holdUntil { return }
+                    }
+                }
+                bar.stopAnimation(nil)
+                bar.isIndeterminate = false
+                bar.doubleValue = bar.maxValue
+                percent.stringValue = "100%"
+                stage.stringValue = "保存完了"
+                estimate.stringValue = ""
+                note.stringValue = ""
+                window.displayIfNeeded()
+                closeAt = tick + 0.8
+                return
+            }
+            if tick < holdUntil && stop.isEnabled { return }
+            if let end = snapshot("completed"), end.updated != lastCompletion && stop.isEnabled {
+                lastCompletion = end.updated
+                render(end)
+                holdUntil = tick + 0.4
+            } else if let current = snapshot("state") {
+                render(current)
+            }
         }
         RunLoop.main.add(timer, forMode:.modalPanel)
         defer {

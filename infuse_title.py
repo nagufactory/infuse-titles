@@ -35,6 +35,13 @@ class Progress:
         self.phase = ''
         self.total = self.done = self.last = 0
 
+    def saved(self):
+        if self.folder is not None:
+            try:
+                (self.folder / 'saved').touch()
+            except OSError:
+                pass
+
     def begin(self, phase, total=0):
         self.phase, self.total, self.done = phase, total, 0
         self.started = time.time()
@@ -57,6 +64,10 @@ class Progress:
             tmp = self.folder / 'next'
             tmp.write_text(json.dumps(payload), encoding='utf-8')
             tmp.replace(self.folder / 'state')
+            if self.total and self.done == self.total:
+                # Keep the boundary even if the next phase starts between UI ticks.
+                tmp.write_text(json.dumps(payload), encoding='utf-8')
+                tmp.replace(self.folder / 'completed')
         except OSError:
             # UI updates must never invalidate an otherwise successful transfer.
             pass
@@ -667,6 +678,8 @@ def run(args):
     if args.preview:
         action='保存予定'
     done = sum(status == action for _, status, _ in results)
+    if action == '保存' and done == total:
+        progress.saved()
     skipped = total - done - errors
     if total > 1 or args.summary:
         print(f'合計 {total} 件　{action} {done} 件　スキップ {skipped} 件　エラー {errors} 件')
@@ -725,6 +738,8 @@ if __name__ == '__main__':
             parser.error('編集するファイルを1件指定してください。')
         try:
             status=process_file(args.files[0],args)
+            if status == '保存':
+                progress.saved()
             if status=='出力済み': sys.exit('出力先がすでに存在します。')
         except (OSError, ValueError, struct.error) as exc:
             sys.exit(str(exc))

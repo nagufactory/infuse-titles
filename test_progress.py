@@ -40,3 +40,18 @@ class ProgressTests(TestCase):
             (ui.folder / 'stop').touch()
             with self.assertRaises(SystemExit):
                 ui.advance(100)
+
+    def test_completed_phase_survives_next_tick(self):
+        with TemporaryDirectory() as root:
+            ui = app.Progress()
+            ui.folder = Path(root)
+            ui.begin('NASへ転送中', 100)
+            ui.advance(99)
+            self.assertFalse((ui.folder/'completed').exists())
+            ui.advance(1)
+            ui.begin('NASへの書き込みを確定中')
+            end = json.loads((ui.folder/'completed').read_text())
+            self.assertEqual((end['phase'],end['done'],end['total']),('NASへ転送中',100,100))
+            self.assertFalse((ui.folder/'saved').exists())
+            ui.saved()
+            self.assertTrue((ui.folder/'saved').exists())
