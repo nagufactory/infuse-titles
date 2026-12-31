@@ -238,6 +238,44 @@ def audio_info(path):
         pass
     return streams
 
+def audio_signature(path):
+    return [(a.get('codec_name'), a.get('channels'), a.get('tags', {}).get('language', 'und'))
+            for a in audio_info(path)]
+
+def batch_warning(files, expected_count=None):
+    issues = []
+    for index, path in enumerate(files):
+        signature = audio_signature(path)
+        if not signature or any(not codec or not channels for codec, channels, _ in signature):
+            issues.append(f'{path.name}　音声構成を確認できません。')
+            if not index:
+                break
+            continue
+        if not index:
+            reference = signature
+            if expected_count is not None and len(reference) != expected_count:
+                issues.append(f'{path.name}　編集中に音声数が変わりました。')
+                break
+            continue
+        if len(signature) != len(reference):
+            issues.append(f'{path.name}　音声{len(signature)}本（基準は{len(reference)}本）')
+            continue
+        for n, (base, actual) in enumerate(zip(reference, signature), 1):
+            if base != actual:
+                diff = [f'{key} {a}（基準 {b}）' for key, a, b in
+                        zip(('コーデック','チャンネル数','言語'), actual, base) if a != b]
+                issues.append(f'{path.name}　音声{n}：' + '、'.join(diff))
+                break
+    if not issues:
+        return ''
+    lines = ['音声構成が異なるか、確認できない動画があります。全件の保存を中止しました。',
+             f'基準：{files[0].name}', *issues[:8]]
+    if len(issues) > 8:
+        lines.append(f'ほか {len(issues)-8} 件')
+    lines.append('同じ構成の動画を選び直すか、「1本ずつ編集」を選択してください。')
+    return '\n'.join(lines)
+
+
 def show_fields(path, data, tracks, names_only=False):
     streams = audio_info(path)
     print(path.name.replace('\n',' ').replace('\r',' '))
@@ -558,8 +596,7 @@ def process_once(path, args, original):
         if args.set_title and args.summary:
             if len(args.set_title)!=len(tracks):
                 return '音声数が異なるため除外'
-            streams=audio_info(path)
-            signature=[(a.get('codec_name'),a.get('channels'),a.get('tags',{}).get('language','und')) for a in streams]
+            signature = audio_signature(path)
             if args.reference is None:
                 check(len(signature)==len(tracks),'先頭ファイルの音声構成を確認できません。')
                 args.reference=signature
@@ -674,6 +711,7 @@ if __name__ == '__main__':
     parser.add_argument('--summary', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--track', type=int, help='--title で指定する音声番号（既定は 1）')
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--check-batch', action='store_true', help=argparse.SUPPRESS)
     mode.add_argument('--auto', action='store_true', help='全音声の name から ©nam を自動設定（既定）')
     mode.add_argument('--title', help='新しい音声タイトル')
     mode.add_argument('--list', action='store_true', help='音声の名前を確認するだけで終了')
@@ -688,6 +726,14 @@ if __name__ == '__main__':
         parser.error('--language は単独または --title と使用してください。')
     if args.set_language and not args.set_title:
         parser.error('--set-language requires --set-title')
+    if args.check_batch or (args.set_title and args.summary):
+        warning = batch_warning(args.files, len(args.set_title) if args.set_title else None)
+        if args.check_batch:
+            if warning:
+                print(warning)
+            sys.exit(0)
+        if warning:
+            sys.exit(warning)
     args.reference=None
     if os.environ.get('INFUSE_PROGRESS_VERSION') and not (args.preview or args.fields or args.list or args.names):
         progress.file = args.files[0].name

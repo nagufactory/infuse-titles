@@ -112,9 +112,18 @@ on processMovies(picks)
         set choice to my askChoice("音声トラックの設定方法", promptText, "自動コピー", "個別編集", "キャンセル")
         if choice is "個別編集" then
             if (count of picks) > 1 then
-                set editMode to my askChoice("複数ファイルの編集", "最初の動画で設定したタイトルや言語を、全動画の同じ音声番号に適用できます。" & return & return & "音声の数や形式、チャンネル数、言語の並びが違う動画は除外します。音声の内容や役割の違いは判別できません。", "一括適用", "1本ずつ編集", "中止")
+                set editMode to my askChoice("複数ファイルの編集", "最初の動画で設定したタイトルや言語を、全動画の同じ音声番号に適用できます。" & return & return & "音声数、コーデック、チャンネル数、言語の並びが異なる場合は一括適用を中止します。音声の内容や役割の違いは判別できません。", "一括適用", "1本ずつ編集", "中止")
                 if editMode is "一括適用" then
                     try
+                        set checkCmd to baseCmd & " --check-batch --"
+                        repeat with aFile in picks
+                            set checkCmd to checkCmd & space & quoted form of (POSIX path of aFile)
+                        end repeat
+                        set warningText to do shell script checkCmd
+                        if warningText is not "" then
+                            my showResult("一括適用できません", warningText)
+                            return
+                        end if
                         my editMovie(baseCmd, POSIX path of (item 1 of picks), picks, false)
                     on error msg number errNum
                         if errNum is not -128 then my showResult("処理結果をご確認ください", msg)
